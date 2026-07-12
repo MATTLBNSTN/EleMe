@@ -1,0 +1,35 @@
+ElementMe — Design Summary
+Brand
+ElementMe — a product-intelligence app for skincare/cosmetics. The visual language is "clinical spa": soft, warm, medicinal-but-approachable, modeled on Material 3 token naming. Two palettes ship:
+
+Color
+App palette (green, default) — sourced from Product_Details.html, darkened from the original pastels so white-on-color text meets WCAG AA (≥4.5:1).
+
+Token	Value	Use
+primary	#356b4a	CTAs, links, focus rings, active states (was #8DAA91 → 2.5:1 fail)
+on-primary	#ffffff	Text on primary
+primary-container	#dceae0	Soft chips, image backdrops, ethical badges
+secondary	#9c5238	Risk/irritant accents, condition cards (was #D68C78)
+secondary-container	#fae3dc	Condition/checklist fills
+surface / background	#FDFBF7	Warm off-white page
+on-surface	#2b2b2b	Body text
+surface-variant / on-surface-variant	#f0eee7 / #5c5c5c	Dividers, secondary text
+surface-container-lowest/low/	#ffffff / #faf7f0 / #f0eee7	Card layering
+outline / outline-variant	#9e9e9e / #d4d4d4	Borders, input edges
+error / error-container	#ba1a1a / #ffdad6	Alert states
+Loading palette (blue, scoped to .theme-loading) — from Loading_Screen.html, applied only on the analysis screen. primary #004ac6, primary-container #2563eb, secondary #006c49, surface #f8f9ff, on-surface #0b1c30, surface-variant #d3e4fe. Scoping works because tokens are CSS variables overridden under the class.
+
+Typography
+Families: Plus Jakarta Sans (headlines/display), Inter (body + labels).
+Scale (size / line-height / weight): display-lg 48/56/700 (−0.02em), headline-lg 32/40/600 (−0.01em), headline-md 24/32/600, body-lg 18/28, body-md 16/24, body-sm 14/20, label-md 12/16/600 (+0.05em tracking, uppercase CTAs), label-sm 11/14/500.
+Icons: Material Symbols Outlined (FILL 0 default, .icon-fill → FILL 1 for solid glyphs).
+Shape & space
+Radius: default .25rem, lg .5rem, xl .75rem, 2xl 1rem, 3xl 2rem, full 9999px. Cards use rounded-3xl/rounded-[32px] with soft shadow 0 8px 32px rgba(0,0,0,0.03); inputs are pill rounded-full; chips/pricing use rounded-2xl.
+Spacing tokens (padding/gap only): xs 4, sm 8, md 16, lg/gutter 24, xl 32, 2xl 48, 3xl 64, container-max 1280. Max-width uses arbitrary values (max-w-[24rem], max-w-container-max) — Tailwind v4 resolves max-w-sm from the --spacing-* namespace (8px), so named max-widths are forbidden.
+Layout: mobile-first, bento grids with md:col-span-2/lg:col-span-2 spans, vertically centered (my-auto) screens, fixed bottom action bars with primary Scan CTA.
+Accessibility (WCAG AA)
+Global :focus-visible ring — 2px primary, 2px offset — on every interactive element; components never use focus:outline-none.
+AA contrast verified on all primary/secondary text+button pairings.
+.visually-hidden, .skip-link (jump-past-nav), real <label> associations, role="alert"/aria-busy on forms, 44×44 minimum hit targets, prefers-reduced-motion disables spin/pulse.
+Recurring components
+card-clinical (white, 32px radius, soft shadow), input-clinical (pill, surface bg, outline-variant border, focus→primary border + primary/10 ring), uppercase tracking-wider pill CTAs, TopNav wordmark + icon links, fixed bottom Scan/Cancel/Update bar, Fitzpatrick color swatches, disclosure <details> for INCI lists.

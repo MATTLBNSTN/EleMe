@@ -1,0 +1,196 @@
+// Agent DB persistence — synchronous read/write functions for agent_runs,
+// agent_logs, agent_objectives, and agent_resources tables. Uses the shared
+// getDb() singleton from src/lib/db.ts (better-sqlite3 is synchronous).
+
+import { getDb } from "@/lib/db";
+import type { Objective, Resource } from "@/lib/agent/schema";
+
+export interface AgentRunRow {
+  id: number;
+  lookup_id: number;
+  product_id: number | null;
+  agent_role: string | null;
+  iteration_count: number | null;
+  current_step: string | null;
+  current_round: number | null;
+  status: string | null;
+  narrative_markdown: string | null;
+  start_time: string;
+  end_time: string | null;
+}
+
+export interface AgentLogRow {
+  id: number;
+  run_id: number;
+  timestamp: string;
+  round: number;
+  message: string;
+}
+
+export interface AgentObjectiveRow {
+  id: number;
+  run_id: number;
+  topic: string;
+  expertise: number;
+  is_user_objective: number;
+  round_updated: number | null;
+}
+
+export interface AgentResourceRow {
+  id: number;
+  run_id: number;
+  url: string;
+  description: string | null;
+  visited: number;
+  added_round: number | null;
+}
+
+export interface AgentProgressRow {
+  current_step: string | null;
+  current_round: number | null;
+  iteration_count: number | null;
+  status: string | null;
+  logs: AgentLogRow[];
+}
+
+function now(): string {
+  return new Date().toISOString();
+}
+
+export function createAgentRun(
+  lookupId: number,
+  agentRole: string,
+  iterationCount: number,
+): number {
+  const info = getDb()
+    .prepare(
+      `INSERT INTO agent_runs (lookup_id, agent_role, iteration_count, current_step, current_round, status, start_time)
+       VALUES (?, ?, ?, 'Plan', 0, 'running', ?)`,
+    )
+    .run(lookupId, agentRole, iterationCount, now());
+  return Number(info.lastInsertRowid);
+}
+
+export function addAgentLog(runId: number, round: number, message: string): void {
+  getDb()
+    .prepare(
+      `INSERT INTO agent_logs (run_id, timestamp, round, message) VALUES (?, ?, ?, ?)`,
+    )
+    .run(runId, now(), round, message);
+}
+
+export function setAgentObjectives(
+  runId: number,
+  objectives: Objective[],
+  isUser: boolean,
+): void {
+  const db = getDb();
+  const flag = isUser ? 1 : 0;
+  db.prepare("DELETE FROM agent_objectives WHERE run_id = ? AND is_user_objective = ?").run(
+    runId,
+    flag,
+  );
+  const stmt = db.prepare(
+    `INSERT INTO agent_objectives (run_id, topic, expertise, is_user_objective, round_updated)
+     VALUES (?, ?, ?, ?, ?)`,
+  );
+  for (const obj of objectives) {
+    stmt.run(runId, obj.topic, obj.expertise, flag, null);
+  }
+}
+
+export function addAgentResource(runId: number, resource: Resource, round: number): void {
+  getDb()
+    .prepare(
+      `INSERT OR IGNORE INTO agent_resources (run_id, url, description, visited, added_round)
+       VALUES (?, ?, ?, ?, ?)`,
+    )
+    .run(runId, resource.url, resource.description, resource.visited ? 1 : 0, round);
+}
+
+export function markResourceVisited(runId: number, url: string): void {
+  getDb()
+    .prepare("UPDATE agent_resources SET visited = 1 WHERE run_id = ? AND url = ?")
+    .run(runId, url);
+}
+
+export function updateAgentRunStatus(runId: number, step: string, round: number): void {
+  getDb()
+    .prepare("UPDATE agent_runs SET current_step = ?, current_round = ? WHERE id = ?")
+    .run(step, round, runId);
+}
+
+export function finalizeAgentRun(
+  runId: number,
+  productId: number,
+  narrative: string,
+): void {
+  getDb()
+    .prepare(
+      `UPDATE agent_runs SET product_id = ?, narrative_markdown = ?, status = 'done', current_step = 'done', end_time = ? WHERE id = ?`,
+    )
+    .run(productId, narrative, now(), runId);
+}
+
+export function failAgentRun(runId: number): void {
+  getDb()
+    .prepare("UPDATE agent_runs SET status = 'error', end_time = ? WHERE id = ?")
+    .run(now(), runId);
+}
+
+export function getAgentRunByProductId(productId: number): AgentRunRow | undefined {
+  return getDb()
+    .prepare("SELECT * FROM agent_runs WHERE product_id = ? ORDER BY id DESC LIMIT 1")
+    .get(productId) as AgentRunRow | undefined;
+}
+
+export function getAgentLogs(runId: number): AgentLogRow[] {
+  return getDb()
+    .prepare("SELECT * FROM agent_logs WHERE run_id = ? ORDER BY id")
+    .all(runId) as AgentLogRow[];
+}
+
+export function getAgentObjectives(runId: number): AgentObjectiveRow[] {
+  return getDb()
+    .prepare(
+      "SELECT * FROM agent_objectives WHERE run_id = ? ORDER BY is_user_objective DESC, id",
+    )
+    .all(runId) as AgentObjectiveRow[];
+}
+
+export function getAgentResources(runId: number): AgentResourceRow[] {
+  return getDb()
+    .prepare("SELECT * FROM agent_resources WHERE run_id = ? ORDER BY visited DESC, id")
+    .all(runId) as AgentResourceRow[];
+}
+
+export function getAgentProgress(runId: number): AgentProgressRow | undefined {
+  const db = getDb();
+  const run = db
+    .prepare(
+      "SELECT current_step, current_round, iteration_count, status FROM agent_runs WHERE id = ?",
+    )
+    .get(runId) as
+    | { current_step: string; current_round: number; iteration_count: number; status: string }
+    | undefined;
+  if (!run) return undefined;
+  const logs = db
+    .prepare(
+      "SELECT * FROM agent_logs WHERE run_id = ? ORDER BY id DESC LIMIT 10",
+    )
+    .all(runId)
+    .reverse() as AgentLogRow[];
+  return {
+    current_step: run.current_step,
+    current_round: run.current_round,
+    iteration_count: run.iteration_count,
+    status: run.status,
+    logs,
+  };
+}
+
+export function getAgentRunByLookupId(lookupId: number): AgentRunRow | undefined {
+  return getDb()
+    .prepare("SELECT * FROM agent_runs WHERE lookup_id = ? ORDER BY id DESC LIMIT 1")
+    .get(lookupId) as AgentRunRow | undefined;
+}
