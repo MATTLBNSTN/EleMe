@@ -42,6 +42,12 @@ To see it working after implementation: run `npm run seed:demo`, start `npm run 
 - Decision: drop the top-bar search box from `newproductpage.html`.
   Rationale: it serves no purpose. The top bar keeps eyebrow, brand divider, product title, notifications icon, and "Save to routine" button.
   Date/Author: 2026-07-13, ZCode.
+- Decision: keep "ElementMe" as the app brand wordmark (TopNav, layout metadata); use "SkinAnalyst · Product Intelligence" only as the product-page eyebrow.
+  Rationale: the app brand and the product surface coexist under different names; rebranding the whole app is out of scope for this slice.
+  Date/Author: 2026-07-14, ZCode (user-confirmed).
+- Decision: keep `tsx` as a devDependency and `npm run seed:demo` as the seed command.
+  Rationale: it works, is minimal, and Node's native TS stripping would not resolve the `@/` path alias without an additional resolver. User-confirmed.
+  Date/Author: 2026-07-14, ZCode.
 
 ## Outcomes & Retrospective
 
