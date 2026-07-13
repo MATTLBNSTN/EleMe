@@ -757,7 +757,7 @@ function buildDemoDocument(): ProductDocument {
         description:
           "Reads INCI before marketing. Buys when actives are dosed and evidence-backed.",
         tags: ["INCI-first", "Low FOMO"],
-        avatar: "/img/avatar1.png",
+        avatar: "/img/Skeptic.png",
         source: src("demo-persona-1", "crowdsourced", "Persona derivation", 0.6),
       },
       {
@@ -767,7 +767,7 @@ function buildDemoDocument(): ProductDocument {
         description:
           "Pays premium when cost-per-result is clear. Fewer bottles, higher density.",
         tags: ["Value density", "Premium OK"],
-        avatar: "/img/avatar2.png",
+        avatar: "/img/high-ROI.png",
         source: src("demo-persona-2", "crowdsourced", "Persona derivation", 0.6),
       },
       {
@@ -777,7 +777,7 @@ function buildDemoDocument(): ProductDocument {
         description:
           "Obsessed with vehicle, pH, and encapsulation. Clinical stacks over fragrance.",
         tags: ["Lab-minded", "pH-aware"],
-        avatar: "/img/avatar3.png",
+        avatar: "/img/formulation.png",
         source: src("demo-persona-3", "crowdsourced", "Persona derivation", 0.6),
       },
       {
@@ -787,7 +787,7 @@ function buildDemoDocument(): ProductDocument {
         description:
           "Wants one night serum that covers barrier, peptides, and gentle retinol.",
         tags: ["One-step PM", "Low effort"],
-        avatar: "/img/avatar4.png",
+        avatar: "/img/time-poor.png",
         source: src("demo-persona-4", "crowdsourced", "Persona derivation", 0.6),
       },
     ],

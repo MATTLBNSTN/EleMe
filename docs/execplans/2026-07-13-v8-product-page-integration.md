@@ -10,16 +10,23 @@ To see it working after implementation: run `npm run seed:demo`, start `npm run 
 
 ## Progress
 
-- [ ] (2026-07-13) M1 — v8 types module + DB table + persistence layer + seed script.
-- [ ] (2026-07-13) M2 — Swiss-Minimalism token layer in globals.css.
-- [ ] (2026-07-13) M3 — v8 product page components (server tree + client islands).
-- [ ] (2026-07-13) M4 — TopNav migration to Swiss Minimalism.
-- [ ] (2026-07-13) M5 — wire `/product/[id]` route to choose v8 vs v1.
-- [ ] (2026-07-13) M6 — seed demo product, build, lint, end-to-end verification.
+- [x] (2026-07-13) M1 — v8 types module + DB table + persistence layer + seed script. Committed.
+- [x] (2026-07-13) M2 — Swiss-Minimalism token layer in globals.css (colors, --font-swiss, eyebrow/sentiment/match-score text tokens, light+dark palette, bespoke bar-fill + legend-swatch CSS). Committed.
+- [x] (2026-07-13) M3 — v8 product page components: ProductPageV8 + Ingredients/SocialIntelligence/BenefitProfile/Personas/ProductSummary/MatchScore/Recommendations panels + Card primitive + format helpers; BookmarkToggle is the only client island; accordions use native <details>. Committed.
+- [x] (2026-07-13) M4 — TopNav rewritten to Swiss Minimalism (inline SVG icons, hairline border, font-swiss). Committed.
+- [x] (2026-07-13) M5 — `/product/[id]` route wired to render v8 when a v8 document exists, else the legacy v1 ProductDetails. Match score read via getMatchScore(productId, session userId). Committed.
+- [x] (2026-07-13) M6 — seed re-run, `npm run build` passes, `npm run lint` clean for new files (pre-existing ui-ux-pro-max-skill vendored errors excluded by tsconfig but linted by eslint), dev server returns HTTP 200 on `/product/4` with all seven panels rendered (radar SVG computed server-side, avatars resolve, no search box) and legacy `/product/1` still renders Material-3.
 
 ## Surprises & Discoveries
 
-(To be filled as discoveries occur during implementation.)
+- Observation: React separates adjacent text/number segments with an HTML comment (`96<!-- -->%`), so the persona match percentage and concentration render with `<!-- -->` separators — cosmetic only, grep patterns must account for it.
+  Evidence: `grep ">96%<"` returned 0 while the rendered HTML contained `96<!-- -->%`.
+- Observation: Tailwind v4 `lg:grid-cols-[1fr_290px_1fr]` and `lg:sticky lg:top-[90px]` arbitrary-value utilities compile and render correctly; the bespoke `.swiss-bar-fill` width-transition class is applied to 10 elements (virality + match-breakdown bars) and `.swiss-legend-swatch` to 4 (verified + claimed legend).
+  Evidence: rendered `/product/4` HTML counts.
+- Observation: the dev SQLite WAL file (`thelook.db-wal`) is tracked by git; seeding mutates it. The demo seed is left in the dev DB; DB files are not committed in this branch's milestones.
+  Evidence: `git status` shows `M thelook.db-wal` after `npm run seed:demo`.
+- Observation: avatar images lived at repo-root `img/` (untracked), which Next.js does not serve; copied them to `public/img/` and corrected the seed avatar paths to the real filenames (Skeptic.png, high-ROI.png, formulation.png, time-poor.png).
+  Evidence: rendered `<img src="/img/Skeptic.png" ...>` resolves.
 
 ## Decision Log
 
