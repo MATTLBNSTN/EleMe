@@ -27,6 +27,16 @@ export function migrate(db: Database.Database): void {
   db.exec(sql);
   migrateProfilesColumns(db);
   migrateProductColumns(db);
+  migrateProductDocumentsTable(db);
+}
+
+/**
+ * v8 product documents table. Fresh databases already get it from schema.sql
+ * (CREATE uses IF NOT EXISTS); this ALTER-based pass is reserved for future
+ * column additions to pre-existing dev DBs. Currently a no-op.
+ */
+function migrateProductDocumentsTable(db: Database.Database): void {
+  void db; // reserved for future ALTER additions
 }
 
 /**

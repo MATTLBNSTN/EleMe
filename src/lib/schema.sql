@@ -136,6 +136,16 @@ CREATE TABLE IF NOT EXISTS product_sources (
 
 CREATE INDEX IF NOT EXISTS idx_product_sources_product ON product_sources(product_id);
 
+-- v8 product documents: one JSON document per product, attached to the
+-- product anchor row. Source/provenance stays inline in the JSON. The
+-- research-agent pipeline (a later plan) writes here via upsertV8Document.
+CREATE TABLE IF NOT EXISTS product_documents (
+  product_id    INTEGER PRIMARY KEY REFERENCES product(id) ON DELETE CASCADE,
+  schema_version TEXT NOT NULL,        -- "v8"
+  document_json  TEXT NOT NULL,        -- serialized ProductDocument (src/lib/product-v8.ts)
+  last_updated   TEXT NOT NULL         -- ISO 8601
+);
+
 -- Lookup jobs: the "create a record when LLM finishes" vehicle
 CREATE TABLE IF NOT EXISTS lookups (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
