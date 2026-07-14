@@ -2,15 +2,11 @@ import { cookies } from "next/headers";
 import { unsealData } from "iron-session";
 import { getDb } from "@/lib/db";
 import { getLookup } from "@/lib/products";
-import { runProductIntel } from "@/lib/productIntel";
-import { persistReport } from "@/lib/mapper";
 import type { IdentifierType } from "@/lib/products";
-import { runAgentResearch } from "@/lib/agent/runAgentResearch";
-import { deriveObjectives } from "@/lib/agent/objectives";
+import { runV8Pipeline, type ProgressCb } from "@/lib/agent/v8Pipeline";
 import {
   createAgentRun,
   addAgentLog,
-  setAgentObjectives,
   addAgentResource,
   markResourceVisited,
   updateAgentRunStatus,
@@ -21,10 +17,18 @@ import {
 } from "@/lib/agent/db";
 
 export const dynamic = "force-dynamic";
-// LLM research can take a while; allow long-running responses.
-export const maxDuration = 300;
+// The v8 pipeline runs 7 specialized agents (bootstrap + 6 research slices,
+// some in parallel); allow generous headroom for LLM + page-fetch latency.
+export const maxDuration = 600;
 
 const COOKIE_NAME = "thelook_session";
+
+/** Role label stored on the agent_run row (display only). */
+const V8_AGENT_ROLE =
+  "SkinAnalyst v8 product-intelligence pipeline (7 specialized research agents)";
+
+/** Total rounds the loading screen expects (bootstrap=0 … done=7). */
+const V8_TOTAL_ROUNDS = 7;
 
 /**
  * Map a raw thrown error to a message safe to show end users. Internal noise
@@ -70,10 +74,11 @@ async function readSession(): Promise<{ userId: number } | null> {
  * GET /api/lookup/[id]/status
  *
  * On the first poll where the lookup is still 'pending', this handler claims
- * it (atomic pending→running), runs the AI research pipeline, and persists the
- * normalized report rows in one transaction (pending→done). Subsequent polls
- * just read the current status. Returns:
- *   { status: 'pending'|'running', productId: null }
+ * it (atomic pending→running), runs the v8 product-intelligence pipeline
+ * (7 specialized agents in a dependency DAG), and persists the v8 document in
+ * one transaction (pending→done). Subsequent polls just read the current
+ * status. Returns:
+ *   { status: 'pending'|'running', productId: null, agent? }
  *   { status: 'done', productId }
  *   { status: 'error', error }
  */
@@ -109,102 +114,42 @@ export async function GET(
       .prepare("UPDATE lookups SET status = 'running' WHERE id = ? AND status = 'pending'")
       .run(lookupId).changes;
     if (claimed === 1) {
-      // This request owns the research. Run it to completion.
-      const useAgent = process.env.AGENT_RESEARCH_ENABLED !== "false";
+      // This request owns the research. Run the v8 pipeline to completion.
       try {
-        if (useAgent) {
-          const agentRole =
-            process.env.AGENT_ROLE ??
-            "a Product Research Assistant specializing in cosmetics and skincare";
-          const iterationCount = Number(process.env.AGENT_ITERATION_COUNT ?? 3);
+        const runId = createAgentRun(lookupId, V8_AGENT_ROLE, V8_TOTAL_ROUNDS);
 
-          const runId = createAgentRun(lookupId, agentRole, iterationCount);
-          const initialObjectives = deriveObjectives(
-            lookup.identifier,
-            lookup.identifier_type as IdentifierType,
-          );
-          setAgentObjectives(runId, initialObjectives, true);
-
-          const result = await runAgentResearch({
-            identifier: lookup.identifier,
-            type: lookup.identifier_type as IdentifierType,
-            onProgress: (p) => {
-              if (p.log !== undefined) {
-                addAgentLog(runId, p.round, p.log);
-              }
-              if (p.step && p.step !== "Log") {
-                updateAgentRunStatus(runId, p.step, p.round);
-              }
-              if (p.objectives) {
-                setAgentObjectives(runId, p.objectives, p.isUserObjectives ?? true);
-              }
-              if (p.resource) {
-                addAgentResource(runId, p.resource, p.round);
-              }
-              if (p.visitedUrl) {
-                markResourceVisited(runId, p.visitedUrl);
-              }
-            },
-          });
-
-          // Backfill sources from the agent's visited URLs.
-          const sources = result.report.sources;
-          const have = new Set(sources.map((s) => s.url));
-          for (const url of result.contextUrls) {
-            if (!have.has(url)) {
-              sources.push({
-                kind: "other",
-                url,
-                title: null,
-                retailer: null,
-                accessed: result.report.researched_date,
-              });
-            }
+        // Bridge v8 progress events into the agent_runs tables for the
+        // loading screen (logs, current step/round, visited resources).
+        const onProgress: ProgressCb = (p) => {
+          if (p.log !== undefined) {
+            addAgentLog(runId, p.round, p.log);
           }
-          result.report.sources = sources;
-
-          const productId = persistReport(
-            result.report,
-            result.slug,
-            lookup.identifier,
-            lookup.identifier_type as IdentifierType,
-            lookupId,
-            result.imageUrl,
-          );
-          finalizeAgentRun(runId, productId, result.narrative);
-          return Response.json({ status: "done", productId });
-        }
-
-        // Fallback: Phase 1 single-shot path.
-        const { report, slug, contextUrls, imageUrl } = await runProductIntel(
-          lookup.identifier,
-          lookup.identifier_type as IdentifierType,
-        );
-        const sources = report.sources;
-        const have = new Set(sources.map((s) => s.url));
-        for (const url of contextUrls) {
-          if (!have.has(url)) {
-            sources.push({ kind: "other", url, title: null, retailer: null, accessed: report.researched_date });
+          if (p.step && p.step !== "Log") {
+            updateAgentRunStatus(runId, p.step, p.round);
           }
-        }
-        report.sources = sources;
+          if (p.resource) {
+            addAgentResource(runId, p.resource, p.round);
+          }
+          if (p.visitedUrl) {
+            markResourceVisited(runId, p.visitedUrl);
+          }
+        };
 
-        const productId = persistReport(
-          report,
-          slug,
-          lookup.identifier,
-          lookup.identifier_type as IdentifierType,
+        const result = await runV8Pipeline({
+          identifier: lookup.identifier,
+          type: lookup.identifier_type as IdentifierType,
           lookupId,
-          imageUrl,
-        );
-        return Response.json({ status: "done", productId });
+          runId,
+          onProgress,
+        });
+
+        finalizeAgentRun(runId, result.productId, result.narrative);
+        return Response.json({ status: "done", productId: result.productId });
       } catch (e) {
         const raw = e instanceof Error ? e.message : "Research failed.";
-        console.error(`[lookup ${lookupId}] analysis failed:`, raw);
-        // Mark agent run as failed if one exists.
+        console.error(`[lookup ${lookupId}] v8 analysis failed:`, raw);
         const agentRun = getAgentRunByLookupId(lookupId);
         if (agentRun) failAgentRun(agentRun.id);
-        // The UI shows this verbatim, so don't leak raw SQLite/internal noise.
         const friendly = friendlyError(raw);
         getDb()
           .prepare("UPDATE lookups SET status = 'error', error = ?, finished_at = ? WHERE id = ?")
@@ -226,7 +171,7 @@ export async function GET(
         productId: null,
         agent: {
           round: progress.current_round ?? 0,
-          totalRounds: progress.iteration_count ?? 3,
+          totalRounds: progress.iteration_count ?? V8_TOTAL_ROUNDS,
           step: progress.current_step ?? "running",
           logs: progress.logs.map((l) => l.message),
         },
