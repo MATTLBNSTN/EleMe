@@ -8,14 +8,27 @@ import type { ProfileState } from "@/app/profile/setup/actions";
 const REGIONS = ["AMER", "LATAM", "SSA", "EU", "APAC"];
 const GENDERS = ["Male", "Female", "Mixed"];
 
-// Fitzpatrick skin-tone swatches (hex from UserProfile.html).
-const FITZPATRICK: { value: string; label: string; color: string }[] = [
-  { value: "I", label: "Type I", color: "#F4D0B5" },
-  { value: "II", label: "Type II", color: "#E2B997" },
-  { value: "III", label: "Type III", color: "#C89B7B" },
-  { value: "IV", label: "Type IV", color: "#A37050" },
-  { value: "V", label: "Type V", color: "#6C422C" },
-  { value: "VI", label: "Type VI", color: "#372318" },
+// Fitzpatrick skin-tone swatches (hex from UserProfile.html). Each entry
+// carries the reference-card detail rows shown in the hover/focus tooltip
+// (FITZ-1): skin type, skin color, sunburn reaction, tanning reaction, and
+// skin-cancer risk. Sourced verbatim from the Fitzpatrick scale reference
+// table so the panel reads as clinical reference, not marketing copy.
+const FITZPATRICK: {
+  value: string;
+  label: string;
+  color: string;
+  skinType: string;
+  skinColor: string;
+  sunburn: string;
+  tanning: string;
+  cancerRisk: string;
+}[] = [
+  { value: "I", label: "Type I", color: "#F4D0B5", skinType: "Skin Type I", skinColor: "Light, pale white", sunburn: "Always burns", tanning: "Never tans", cancerRisk: "Greatest risk" },
+  { value: "II", label: "Type II", color: "#E2B997", skinType: "Skin Type II", skinColor: "White, fair", sunburn: "Usually burns", tanning: "Tans with difficulty", cancerRisk: "High risk" },
+  { value: "III", label: "Type III", color: "#C89B7B", skinType: "Skin Type III", skinColor: "Medium, white to olive", sunburn: "Sometimes mild burns", tanning: "Gradually tans to olive", cancerRisk: "High risk" },
+  { value: "IV", label: "Type IV", color: "#A37050", skinType: "Skin Type IV", skinColor: "Beige olive, moderate brown", sunburn: "Rarely burns", tanning: "Easy tans to moderate brown", cancerRisk: "At risk" },
+  { value: "V", label: "Type V", color: "#6C422C", skinType: "Skin Type V", skinColor: "Brown, dark brown", sunburn: "Very rarely burns", tanning: "Tans very easily", cancerRisk: "Relatively rare" },
+  { value: "VI", label: "Type VI", color: "#372318", skinType: "Skin Type VI", skinColor: "Very dark brown to black", sunburn: "Never burns", tanning: "Always tans", cancerRisk: "Relatively rare" },
 ];
 
 const FOUNDATIONS: { value: string; desc: string }[] = [
@@ -39,6 +52,36 @@ const LIFESTYLE: { value: string; label: string; icon: string }[] = [
   { value: "hardwater", label: "Hard Water Usage", icon: "water_drop" },
 ];
 
+const SKIN_TYPES = ["", "oily", "dry", "combination", "sensitive", "normal"];
+
+// Concerns sourced from concerns.txt (10 ageing/skin concerns). Stored as
+// short slugs in the `concerns` column — separate from `conditions`, which
+// holds clinical conditions like acne/rosacea.
+const CONCERNS: { value: string; label: string }[] = [
+  { value: "facial-volume-loss", label: "Loss of facial volume and density" },
+  { value: "micro-wrinkles", label: "Micro-wrinkles and expression lines" },
+  { value: "firmness-loss", label: "Loss of structural firmness and elasticity" },
+  { value: "environmental-damage", label: "Environmental and oxidative stress damage" },
+  { value: "barrier-impairment", label: "Impaired skin barrier function" },
+  { value: "sluggish-turnover", label: "Sluggish cellular turnover and renewal" },
+  { value: "hyperpigmentation", label: "Deep-set hyperpigmentation and age spots" },
+  { value: "radiance-loss", label: "Loss of youthful radiance and luminosity" },
+  { value: "rough-texture", label: "Rough or uneven surface micro-relief" },
+  { value: "dehydration", label: "Chronic dehydration and moisture depletion" },
+];
+
+// Allergy candidates sourced from ingredients.md (A–Z ingredient index).
+// Stored as the raw ingredient name so a scanned product's ingredient rows
+// (ingredients.display_name) match directly to flag reactions.
+const ALLERGY_INGREDIENTS: string[] = [
+  "AHA & BHA", "Aloe Vera", "Amino Acids", "Azelaic Acid", "Bakuchiol", "Centella",
+  "Caffeine", "Ceramides", "Collagen", "Ectoin", "Ginseng", "Glycolic Acid",
+  "Heartleaf", "Hyaluronic Acid", "Jojoba Oil", "Lactic Acid", "Mandelic Acid",
+  "Niacinamide", "PDRN", "Peptides", "Retinal", "Retinol", "Rice", "Rosehip Oil",
+  "Salicylic Acid", "Shea Butter", "Snail Mucin", "Squalane", "Urea", "Vitamin C",
+  "Vitamin E", "Witch Hazel",
+];
+
 export interface ProfileDefaults {
   first_name: string;
   last_name: string;
@@ -49,6 +92,9 @@ export interface ProfileDefaults {
   foundation: string;
   conditions: string;
   lifestyle: string;
+  skin_type: string;
+  concerns: string;
+  allergies: string;
 }
 
 const inputClass =
@@ -76,10 +122,21 @@ export default function ProfileForm({
   const savedLifestyle = defaults?.lifestyle
     ? new Set(defaults.lifestyle.split(",").filter(Boolean))
     : new Set<string>();
+  const savedConcerns = defaults?.concerns
+    ? new Set(defaults.concerns.split(",").filter(Boolean))
+    : new Set<string>();
+  const savedAllergies = defaults?.allergies
+    ? new Set(defaults.allergies.split(",").filter(Boolean))
+    : new Set<string>();
 
   // Clinical-data master toggle — UI-only affordance; selected conditions are
   // what actually persist. Defaults to "on" so the list is visible.
   const [showConditions, setShowConditions] = useState(true);
+
+  // FITZ-1: which Fitzpatrick swatch is currently hovered or keyboard-focused.
+  // Drives the per-swatch reference tooltip (skin type / color / sunburn /
+  // tanning / cancer-risk). Null = no tooltip shown.
+  const [fitzTip, setFitzTip] = useState<string | null>(null);
 
   return (
     <form
@@ -194,11 +251,22 @@ export default function ProfileForm({
           <div role="radiogroup" aria-label="Fitzpatrick skin tone" className="grid grid-cols-3 md:grid-cols-6 gap-md">
             {FITZPATRICK.map((f) => {
               const id = `field-fitz-${f.value}`;
+              const tipId = `tip-fitz-${f.value}`;
+              const showTip = fitzTip === f.value;
               return (
                 <label
                   key={f.value}
                   htmlFor={id}
-                  className="flex flex-col items-center gap-sm cursor-pointer group"
+                  className="relative flex flex-col items-center gap-sm cursor-pointer group"
+                  onMouseEnter={() => setFitzTip(f.value)}
+                  onMouseLeave={() => setFitzTip(null)}
+                  // React focus events bubble up from the hidden <input>, so
+                  // keyboard users get the tooltip on focus and lose it on blur.
+                  onFocus={() => setFitzTip(f.value)}
+                  onBlur={() => setFitzTip(null)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Escape") setFitzTip(null);
+                  }}
                 >
                   <input
                     id={id}
@@ -206,6 +274,7 @@ export default function ProfileForm({
                     type="radio"
                     value={f.value}
                     defaultChecked={defaults?.fitzpatrick === f.value}
+                    aria-describedby={showTip ? tipId : undefined}
                     className="sr-only peer"
                   />
                   <div
@@ -215,6 +284,41 @@ export default function ProfileForm({
                   <span className="font-label-sm text-label-sm text-on-surface-variant uppercase tracking-wider peer-checked:text-on-surface peer-checked:font-bold">
                     {f.label}
                   </span>
+                  {showTip && (
+                    <span
+                      role="tooltip"
+                      id={tipId}
+                      // Position above the swatch, centered. pointer-events-none
+                      // keeps the transient panel from swallowing hover/focus
+                      // as the pointer travels between swatch and tooltip.
+                      className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 z-50 w-[280px] max-w-[280px] bg-surface-container-lowest border border-outline-variant rounded-[16px] shadow-[0_8px_32px_rgba(0,0,0,0.12)] p-md pointer-events-none"
+                    >
+                      <span className="block font-label-sm text-label-sm text-on-surface-variant uppercase tracking-wider">
+                        Fitzpatrick {f.value}
+                      </span>
+                      <span className="block font-body-lg text-body-lg text-on-surface font-bold mb-md">
+                        {f.skinType}
+                      </span>
+                      <dl className="flex flex-col gap-1">
+                        <div className="flex gap-md items-baseline">
+                          <dt className="font-label-sm text-label-sm text-on-surface-variant uppercase tracking-wider w-[92px] shrink-0">Skin color</dt>
+                          <dd className="font-body-sm text-body-sm text-on-surface">{f.skinColor}</dd>
+                        </div>
+                        <div className="flex gap-md items-baseline">
+                          <dt className="font-label-sm text-label-sm text-on-surface-variant uppercase tracking-wider w-[92px] shrink-0">Sunburn</dt>
+                          <dd className="font-body-sm text-body-sm text-on-surface">{f.sunburn}</dd>
+                        </div>
+                        <div className="flex gap-md items-baseline">
+                          <dt className="font-label-sm text-label-sm text-on-surface-variant uppercase tracking-wider w-[92px] shrink-0">Tanning</dt>
+                          <dd className="font-body-sm text-body-sm text-on-surface">{f.tanning}</dd>
+                        </div>
+                        <div className="flex gap-md items-baseline">
+                          <dt className="font-label-sm text-label-sm text-on-surface-variant uppercase tracking-wider w-[92px] shrink-0">Cancer risk</dt>
+                          <dd className="font-body-sm text-body-sm text-on-surface">{f.cancerRisk}</dd>
+                        </div>
+                      </dl>
+                    </span>
+                  )}
                 </label>
               );
             })}
@@ -247,6 +351,23 @@ export default function ProfileForm({
               );
             })}
           </div>
+        </div>
+        <div className="mt-2xl">
+          <label htmlFor="field-skin_type" className={labelClass}>
+            Skin Type
+          </label>
+          <select
+            id="field-skin_type"
+            name="skin_type"
+            defaultValue={defaults?.skin_type ?? ""}
+            className={`${inputClass} appearance-none`}
+          >
+            {SKIN_TYPES.map((t) => (
+              <option key={t} value={t}>
+                {t ? t.charAt(0).toUpperCase() + t.slice(1) : "Prefer not to say"}
+              </option>
+            ))}
+          </select>
         </div>
       </section>
 
@@ -339,12 +460,83 @@ export default function ProfileForm({
                   className="w-5 h-5 accent-[var(--primary)]"
                 />
                 <span
-                  className={`material-symbols-outlined text-icon-md ${checked ? "text-primary" : "text-on-surface-variant"}`}
+                  className={`material-symbols-outlined text-[24px] ${checked ? "text-primary" : "text-on-surface-variant"}`}
                   aria-hidden="true"
                 >
                   {l.icon}
                 </span>
                 <span className="font-body-md text-body-md text-on-surface">{l.label}</span>
+              </label>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* Skin Concerns (from concerns.txt) */}
+      <section className={`${cardClass} hover:shadow-[0_16px_48px_rgba(0,0,0,0.05)] transition-shadow duration-300`}>
+        <h2 className={sectionTitleClass}>Skin Concerns</h2>
+        <p className="font-body-sm text-body-sm text-on-surface-variant mb-lg">
+          Select any concerns you'd like the analysis to weigh.
+        </p>
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-md">
+          {CONCERNS.map((c) => {
+            const id = `field-concern-${c.value}`;
+            const checked = savedConcerns.has(c.value);
+            return (
+              <label
+                key={c.value}
+                htmlFor={id}
+                className={`flex items-center gap-sm p-md border rounded-[20px] cursor-pointer transition-all ${
+                  checked
+                    ? "bg-surface-container-low border-primary shadow-sm"
+                    : "border-outline-variant hover:bg-surface-container-low"
+                }`}
+              >
+                <input
+                  id={id}
+                  name="concerns"
+                  type="checkbox"
+                  value={c.value}
+                  defaultChecked={checked}
+                  className="w-5 h-5 accent-[var(--primary)]"
+                />
+                <span className="font-body-sm text-body-sm text-on-surface">{c.label}</span>
+              </label>
+            );
+          })}
+        </div>
+      </section>
+
+      {/* Allergies & Sensitivities (ingredient list from ingredients.md) */}
+      <section className={`${cardClass} hover:shadow-[0_16px_48px_rgba(0,0,0,0.05)] transition-shadow duration-300`}>
+        <h2 className={sectionTitleClass}>Allergies &amp; Sensitivities</h2>
+        <p className="font-body-sm text-body-sm text-on-surface-variant mb-lg">
+          Tap any ingredient you react to. We'll flag products that contain it.
+        </p>
+        <div className="flex flex-wrap gap-sm">
+          {ALLERGY_INGREDIENTS.map((name) => {
+            const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "");
+            const id = `field-allergy-${slug}`;
+            const checked = savedAllergies.has(name);
+            return (
+              <label
+                key={name}
+                htmlFor={id}
+                className={`flex items-center gap-xs px-md py-sm border rounded-full cursor-pointer transition-all ${
+                  checked
+                    ? "bg-secondary-container/50 border-secondary text-on-secondary-container"
+                    : "border-outline-variant text-on-surface-variant hover:bg-surface-container-low"
+                }`}
+              >
+                <input
+                  id={id}
+                  name="allergies"
+                  type="checkbox"
+                  value={name}
+                  defaultChecked={checked}
+                  className="w-4 h-4 accent-[var(--secondary)]"
+                />
+                <span className="font-label-sm text-label-sm">{name}</span>
               </label>
             );
           })}
