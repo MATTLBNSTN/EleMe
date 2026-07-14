@@ -139,7 +139,6 @@ export async function GET(
           identifier: lookup.identifier,
           type: lookup.identifier_type as IdentifierType,
           lookupId,
-          runId,
           onProgress,
         });
 

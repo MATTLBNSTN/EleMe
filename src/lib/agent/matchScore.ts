@@ -177,7 +177,7 @@ function scoreSkinTypeFit(
   // also references it, but the fit table penalizes "acids at high %" too).
   const acidHigh =
     skinType.toLowerCase() === "sensitive" && acidAbovePct(ingredients, 5);
-  let s = 10 + matched * 5 - penalized * 3 - (acidHigh ? 3 : 0);
+  const s = 10 + matched * 5 - penalized * 3 - (acidHigh ? 3 : 0);
   return Math.max(0, Math.min(s, 25));
 }
 

@@ -26,7 +26,6 @@ import type {
   ProfileSnapshot,
   ProductDocument,
   ProductAttribute,
-  Source,
   SourceType,
 } from "@/lib/product-v8";
 import { computePersonas } from "@/lib/agent/personas";
@@ -251,14 +250,13 @@ export async function bootstrapProduct(opts: {
     .map((p, i) => `--- SOURCE ${i + 1}: ${p.url} ---\nTitle: ${p.title}\n${p.text}`)
     .join("\n\n");
 
-  const brief =
-    `Extract the product identity and the FULL INCI ingredient list with declared concentrations (if disclosed).\n` +
-    `Return JSON: { "brand", "name", "size", "sku", "category", "tagline", "imageUrl", "inciList": [{ "inciName", "concentration": number|null }] }.\n` +
-    `If a field is unknown, use null (inciList concentration null when not disclosed). Copy ingredient names verbatim.`;
-
   const userMessage =
     `Product identifier: ${identifier} (type: ${type})\nToday: ${today()}\n\n` +
-    `## RESEARCH CONTEXT\n${contextBlock}\n\nReturn ONLY the JSON object.`;
+    `## RESEARCH CONTEXT\n${contextBlock}\n\n` +
+    `Extract the product identity and the FULL INCI ingredient list with declared concentrations (if disclosed).\n` +
+    `Return JSON: { "brand", "name", "size", "sku", "category", "tagline", "imageUrl", "inciList": [{ "inciName", "concentration": number|null }] }.\n` +
+    `If a field is unknown, use null (inciList concentration null when not disclosed). Copy ingredient names verbatim.\n` +
+    `Return ONLY the JSON object.`;
 
   const content = await chatWithRetry({
     system: SHARED_SYSTEM_PROMPT,
@@ -450,10 +448,9 @@ export async function runV8Pipeline(opts: {
   identifier: string;
   type: IdentifierType;
   lookupId: number;
-  runId: number;
   onProgress?: ProgressCb;
 }): Promise<{ productId: number; slug: string; imageUrl: string | null; narrative: string }> {
-  const { identifier, type, lookupId, runId, onProgress } = opts;
+  const { identifier, type, lookupId, onProgress } = opts;
 
   // 1. Bootstrap: identity + INCI + image.
   const b = await bootstrapProduct({ identifier, type, onProgress });

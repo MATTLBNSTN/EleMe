@@ -68,5 +68,14 @@ export default function PersonalizedRecommendations({
 
   // While computing (or on error), show neutral recs as the base layer.
   const shown = recs ?? neutralRecs;
-  return <RecommendationsPanel recommendations={shown} />;
+  return (
+    <>
+      {status === "pending" && (
+        <p className="text-[11px] font-semibold uppercase tracking-[0.12em] text-ink-muted mb-2">
+          Personalizing for you…
+        </p>
+      )}
+      <RecommendationsPanel recommendations={shown} />
+    </>
+  );
 }

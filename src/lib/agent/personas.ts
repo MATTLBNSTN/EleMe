@@ -129,7 +129,7 @@ function scoreHypeSkeptic(ingredients: Ingredient[]): { pct: number; note: strin
 function scoreHighRoi(doc: ProductDocument, ingredients: Ingredient[]): { pct: number; note: string; desc: string } {
   const l3l4 = ingredients.filter((i) => i.level === "L3" || i.level === "L4").length;
   const sophisticated = hasEncapsulation(ingredients) || hasMultiWeight(ingredients);
-  let s = 50 + l3l4 * 6 + (sophisticated ? 4 : 0);
+  const s = 50 + l3l4 * 6 + (sophisticated ? 4 : 0);
   // Price deviation vs category median — the brief requires a category median
   // which the data model does not carry. Use averageRetail as the baseline
   // (deviation 0 → no penalty) and note the gap. This avoids a fabricated median.
