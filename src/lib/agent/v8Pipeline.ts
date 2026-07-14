@@ -25,7 +25,12 @@ import type {
   Recommendation,
   ProfileSnapshot,
   ProductDocument,
+  ProductAttribute,
+  Source,
+  SourceType,
 } from "@/lib/product-v8";
+import { computePersonas } from "@/lib/agent/personas";
+import { persistV8Report } from "@/lib/mapper";
 
 // ──────────────────────── moved helpers (from productIntel.ts) ────────────────────────
 
@@ -408,4 +413,182 @@ export async function runRecommendationsAgent(
     round: 6, // runs in the final phase (after personas)
     seedQueries: queries,
   });
+}
+
+// ──────────────────────── orchestrator ────────────────────────
+
+function hasFragranceIngredient(ingredients: Ingredient[]): boolean {
+  const kws = ["fragrance", "parfum", "parfumum"];
+  return ingredients.some((ing) =>
+    kws.some((k) =>
+      [ing.inciName, ing.commonName ?? "", ing.id].join(" ").toLowerCase().includes(k),
+    ),
+  );
+}
+
+/** Build the attributes array from bootstrap signals + ingredient analysis. */
+function buildAttributes(b: BootstrapResult, ingredients: Ingredient[]): ProductAttribute[] {
+  const attrs: ProductAttribute[] = [];
+  if (b.size) attrs.push({ label: b.size, type: "size" });
+  if (ingredients.length > 0 && !hasFragranceIngredient(ingredients)) {
+    attrs.push({ label: "Fragrance-free", type: "feature" });
+  }
+  return attrs;
+}
+
+/**
+ * Run the 7-agent pipeline for a lookup. Executes the dependency DAG
+ * (bootstrap → ingredients ‖ pricing → social ‖ benefit → personas-fn ‖
+ * recommendations), assembles a ProductDocument, and persists it via
+ * persistV8Report (anchor upsert + upsertV8Document + lookup done).
+ * The status route claims the lookup, calls this, then finalizeAgentRun.
+ *
+ * Agent 07 (match score) is NOT here — it is per-user, computed at view
+ * time by getMatchScore.
+ */
+export async function runV8Pipeline(opts: {
+  identifier: string;
+  type: IdentifierType;
+  lookupId: number;
+  runId: number;
+  onProgress?: ProgressCb;
+}): Promise<{ productId: number; slug: string; imageUrl: string | null; narrative: string }> {
+  const { identifier, type, lookupId, runId, onProgress } = opts;
+
+  // 1. Bootstrap: identity + INCI + image.
+  const b = await bootstrapProduct({ identifier, type, onProgress });
+  onProgress?.({ step: "bootstrap", round: 0, log: `Resolved: ${b.brand} ${b.name} (${b.inciList.length} INCI)` });
+
+  // 2. Ingredients ‖ Pricing.
+  const [ingredients, pricing] = await Promise.all([
+    runIngredientsAgent(b, onProgress),
+    runPricingAgent(b, onProgress),
+  ]);
+
+  // 3. Social ‖ Benefit (both need ingredients).
+  const [socialIntelligence, benefitProfile] = await Promise.all([
+    runSocialAgent(b, ingredients, onProgress).catch(() => emptySocial()),
+    runBenefitAgent(b, ingredients, onProgress).catch(() => emptyBenefit()),
+  ]);
+
+  // 4. Personas (pure TS) ‖ Recommendations (LLM, neutral profile).
+  const attributes = buildAttributes(b, ingredients);
+  const partialId = slugifyReport(b.brand, b.name, b.size, identifier);
+  const partialDoc = {
+    id: partialId,
+    name: b.name,
+    brand: b.brand,
+    category: b.category,
+    size: b.size,
+    sku: b.sku,
+    attributes,
+    ingredients,
+    pricing,
+  };
+  const [personas, recommendations] = await Promise.all([
+    Promise.resolve(computePersonas(partialDoc as unknown as ProductDocument)),
+    runRecommendationsAgent(b, ingredients, pricing, NEUTRAL_PROFILE, onProgress).catch(() => [] as Recommendation[]),
+  ]);
+
+  // 5. Assemble the full ProductDocument.
+  const now = new Date().toISOString();
+  const doc: ProductDocument = {
+    schemaVersion: "v8",
+    id: partialId,
+    name: b.name,
+    brand: b.brand,
+    tagline: b.tagline || `${b.brand} ${b.name}`,
+    category: b.category,
+    size: b.size,
+    sku: b.sku,
+    attributes,
+    rating: {
+      score: 0,
+      reviewCount: 0,
+      source: {
+        id: `rating-${partialId}`,
+        type: "retailer" as SourceType,
+        title: "Aggregated retailer reviews",
+        retrievedAt: now,
+        confidence: 0.3,
+        notes: "Rating not researched by any agent brief; defaulted to 0/0 pending a rating agent.",
+      },
+    },
+    pricing,
+    packshotImage: b.imageUrl ?? undefined,
+    packshotCaption: b.imageUrl ? "Pack shot" : undefined,
+    ingredients,
+    socialIntelligence,
+    benefitProfile,
+    personas,
+    recommendations,
+    lastUpdated: now,
+  };
+
+  // 6. Persist (anchor upsert + v8 document + lookup done) in one transaction.
+  const productId = persistV8Report(doc, partialId, identifier, type, lookupId, b.imageUrl);
+  onProgress?.({ step: "done", round: 7, log: `Persisted v8 document for product ${productId}` });
+
+  const narrative = buildNarrative(b, doc);
+  return { productId, slug: partialId, imageUrl: b.imageUrl, narrative };
+}
+
+/** Short markdown summary of the run for finalizeAgentRun. */
+function buildNarrative(b: BootstrapResult, doc: ProductDocument): string {
+  return [
+    `# ${b.brand} ${b.name}`,
+    ``,
+    `- Resolved ${b.inciList.length} INCI entries; enriched ${doc.ingredients.length} ingredients.`,
+    `- Pricing: ${doc.pricing.retailers.length} retailers; best ${doc.pricing.bestPrice.formatted} at ${doc.pricing.bestRetailer}.`,
+    `- Social: ${doc.socialIntelligence.totalMentions} mentions over ${doc.socialIntelligence.windowDays}d; ${doc.socialIntelligence.themes.length} themes.`,
+    `- Benefit profile: ${doc.benefitProfile.dimensions.length} dimensions (verified vs claimed).`,
+    `- Personas: ${doc.personas.map((p) => `${p.id} ${p.matchPercentage}%`).join(", ")}.`,
+    `- Recommendations: ${doc.recommendations.map((r) => `${r.type} (${r.items.length})`).join(", ")}.`,
+  ].join("\n");
+}
+
+function emptySocial(): SocialIntelligence {
+  return {
+    windowDays: 30,
+    totalMentions: 0,
+    totalMentionsFormatted: "0",
+    themes: [],
+    sentiment: {
+      positivePct: 0,
+      neutralPct: 0,
+      negativePct: 0,
+      headline: "no data",
+      description: "No social-listening coverage for this product.",
+      source: {
+        id: "social-empty",
+        type: "social-listening" as SourceType,
+        title: "No social data",
+        retrievedAt: new Date().toISOString(),
+        confidence: 0.2,
+        notes: "social agent failed or returned no data",
+      },
+    },
+    topPosts: [],
+    source: {
+      id: "social-empty-root",
+      type: "social-listening" as SourceType,
+      title: "No social data",
+      retrievedAt: new Date().toISOString(),
+      confidence: 0.2,
+    },
+  };
+}
+
+function emptyBenefit(): BenefitProfile {
+  return {
+    dimensions: [],
+    source: {
+      id: "benefit-empty",
+      type: "meta-analysis" as SourceType,
+      title: "No benefit data",
+      retrievedAt: new Date().toISOString(),
+      confidence: 0.2,
+      notes: "benefit agent failed or returned no data",
+    },
+  };
 }

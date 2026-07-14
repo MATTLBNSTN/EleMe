@@ -13,7 +13,7 @@ To see it working after implementation: ensure `OPENROUTER_API_KEY` and `BRAVE_S
 - [x] (2026-07-13) M1 — DB migrations (`match_scores`, `user_recs`) + `v8-prompts.ts` prompts module. Committed.
 - [x] (2026-07-13) M2 — Deterministic engines: `computePersonas` + `computeMatchScore` + `parseProfile`; `getMatchScore` rewritten to compute-and-cache; demo seed persona ids aligned to brief 04. Committed.
 - [x] (2026-07-13) M3 — `runAgentSlice` + `bootstrapProduct` + the 5 LLM agent slice functions (ingredients, social, benefit, pricing, recommendations-neutral). Helpers (`slugifyReport`, `pickContextPages`, `pickProductImage`) moved from `productIntel.ts` into `v8Pipeline.ts`. Committed.
-- [ ] M4 — `runV8Pipeline` orchestrator (DAG order) + `persistV8Report`.
+- [x] (2026-07-13) M4 — `runV8Pipeline` orchestrator (DAG order) + `persistV8Report`. persistV8Report verified directly (anchor upsert + document + lookup-done in one transaction); live runV8Pipeline run deferred to M7 (needs API keys). Committed.
 - [ ] M5 — Personalized recommendations background route `/api/recommendations/[productId]` + `PersonalizedRecommendations` client island.
 - [ ] M6 — Status route rewired to `runV8Pipeline`; v1 research path removed (`runAgentResearch`, `runProductIntel`+`SYSTEM_PROMPT`, `persistReport`, `agentLoop.ts`, `objectives.ts`, `tools.ts`, `AGENT_RESEARCH_ENABLED`/`AGENT_ROLE`/`AGENT_ITERATION_COUNT`).
 - [ ] M7 — Verify end-to-end: build, lint, a live scan, loading progress, v8 page render, match score, personalized recs swap; legacy v1 product still renders.
@@ -30,6 +30,10 @@ To see it working after implementation: ensure `OPENROUTER_API_KEY` and `BRAVE_S
   Evidence: `price-deviation penalty skipped: category median unavailable` in the high-roi source notes.
 - Observation: `slugifyReport(brand, name, size, …)` joined brand+name, producing duplicated slugs (`lumenis-lumenis-peptide-barrier-serum-30-ml`) whenever the product name begins with the brand (common). Fixed to drop the brand prefix when the name already starts with it.
   Evidence: smoke script → `slugifyReport('LUMENIS','Lumenis Peptide Barrier Serum','30 ml','x')` now returns `lumenis-peptide-barrier-serum-30-ml`.
+- Observation: no agent brief covers the `rating` field (aggregated retailer review score + count). runV8Pipeline defaults it to `{score:0, reviewCount:0}` with a `source.notes` flagging the gap; the ProductSummaryPanel renders "0 · 0 reviews" until a rating agent is added.
+  Evidence: `runV8Pipeline` sets `rating.source.notes: "Rating not researched by any agent brief; defaulted to 0/0 pending a rating agent."`
+- Observation: `persistV8Report` cannot delete a test `product` row while a `lookups` row references it (no ON DELETE clause on lookups.product_id → RESTRICT). Cleanup must delete lookups before product. Idempotent in practice because re-scans upsert by slug.
+  Evidence: `DELETE FROM product WHERE id=?` raised `FOREIGN KEY constraint failed` while the lookup row remained.
 
 ## Decision Log
 
@@ -52,6 +56,9 @@ To see it working after implementation: ensure `OPENROUTER_API_KEY` and `BRAVE_S
   Rationale: no FS reads at request time, type-safe, bundled by Turbopack. The `.md` files remain the human-readable source of truth; a one-time transcription captures them.
   Date/Author: 2026-07-13, ZCode.
   Revision (2026-07-13): reversed — read the briefs from `research-prompts/*.md` at module load (cached, server-only) instead of embedding. The briefs are markdown heavy with triple-backtick code fences; embedding required escaping every backtick and risked transcription drift. The module loads once per process (no per-request FS reads), and `research-prompts/` is tracked in git so the files deploy alongside. See Surprises & Discoveries.
+- Decision: the `rating` field (review score + count) is defaulted to 0/0 by runV8Pipeline rather than researched.
+  Rationale: no brief covers it (the 7 briefs target ingredients/social/benefit/personas/pricing/recommendations/match-score). Fabricating a rating would violate the provenance rules. The gap is flagged in `source.notes`; a future rating agent can populate it without touching the document shape.
+  Date/Author: 2026-07-13, ZCode.
 - Decision: an empty profile yields `getMatchScore` returning `null` (panel shows "complete your profile"), deviating from brief 07's empty-profile=`score:50`.
   Rationale: better UX — the panel's "coming soon" state already exists, and a fabricated 50 misleads. Real computation only runs when a profile exists.
   Date/Author: 2026-07-13, ZCode.
