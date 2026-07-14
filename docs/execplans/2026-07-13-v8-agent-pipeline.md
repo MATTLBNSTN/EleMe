@@ -12,7 +12,7 @@ To see it working after implementation: ensure `OPENROUTER_API_KEY` and `BRAVE_S
 
 - [x] (2026-07-13) M1 — DB migrations (`match_scores`, `user_recs`) + `v8-prompts.ts` prompts module. Committed.
 - [x] (2026-07-13) M2 — Deterministic engines: `computePersonas` + `computeMatchScore` + `parseProfile`; `getMatchScore` rewritten to compute-and-cache; demo seed persona ids aligned to brief 04. Committed.
-- [ ] M3 — `runAgentSlice` + `bootstrapProduct` + the 5 LLM agent slice functions (ingredients, social, benefit, pricing, recommendations-neutral).
+- [x] (2026-07-13) M3 — `runAgentSlice` + `bootstrapProduct` + the 5 LLM agent slice functions (ingredients, social, benefit, pricing, recommendations-neutral). Helpers (`slugifyReport`, `pickContextPages`, `pickProductImage`) moved from `productIntel.ts` into `v8Pipeline.ts`. Committed.
 - [ ] M4 — `runV8Pipeline` orchestrator (DAG order) + `persistV8Report`.
 - [ ] M5 — Personalized recommendations background route `/api/recommendations/[productId]` + `PersonalizedRecommendations` client island.
 - [ ] M6 — Status route rewired to `runV8Pipeline`; v1 research path removed (`runAgentResearch`, `runProductIntel`+`SYSTEM_PROMPT`, `persistReport`, `agentLoop.ts`, `objectives.ts`, `tools.ts`, `AGENT_RESEARCH_ENABLED`/`AGENT_ROLE`/`AGENT_ITERATION_COUNT`).
@@ -28,6 +28,8 @@ To see it working after implementation: ensure `OPENROUTER_API_KEY` and `BRAVE_S
   Evidence: `npx tsx scripts/verify-engines.ts` output — personas 88/66/68/82%, match score 67, tolerance 10 ≤ 17 (cap applied).
 - Observation: brief 04's high-roi price-deviation rule ("−1 per £10 above category median") needs a category median the data model does not carry; computePersonas uses averageRetail as the baseline (deviation 0) and notes the gap in `source.notes` rather than fabricating a median.
   Evidence: `price-deviation penalty skipped: category median unavailable` in the high-roi source notes.
+- Observation: `slugifyReport(brand, name, size, …)` joined brand+name, producing duplicated slugs (`lumenis-lumenis-peptide-barrier-serum-30-ml`) whenever the product name begins with the brand (common). Fixed to drop the brand prefix when the name already starts with it.
+  Evidence: smoke script → `slugifyReport('LUMENIS','Lumenis Peptide Barrier Serum','30 ml','x')` now returns `lumenis-peptide-barrier-serum-30-ml`.
 
 ## Decision Log
 

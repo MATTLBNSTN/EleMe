@@ -1,0 +1,411 @@
+/* ===================================================================
+   v8 agent pipeline — orchestrator, bootstrap, and per-agent slices.
+
+   Replaces the v1 BlockAGI loop + single synthesis call (runAgentResearch).
+   Each LLM agent (ingredients, social, benefit, pricing, recommendations)
+   runs its own short targeted research phase (Brave search + page fetch)
+   followed by one synthesis LLM call with its domain brief. The two
+   deterministic agents (personas, match-score) are pure TypeScript and
+   live in personas.ts / matchScore.ts.
+
+   Helpers (slugifyReport, pickContextPages, pickProductImage, today) were
+   moved here from src/lib/productIntel.ts; that file is deleted in M6.
+   =================================================================== */
+
+import { braveSearch, fetchPageText, type BraveResult, type FetchedPage } from "@/lib/brave";
+import { chatWithRetry, parseLlmJson } from "@/lib/agent/llm";
+import { SHARED_SYSTEM_PROMPT, BRIEF_INGREDIENTS, BRIEF_SOCIAL, BRIEF_BENEFIT, BRIEF_PRICING, BRIEF_RECOMMENDATIONS } from "@/lib/agent/v8-prompts";
+import type { Resource } from "@/lib/agent/schema";
+import type { IdentifierType } from "@/lib/products";
+import type {
+  Ingredient,
+  SocialIntelligence,
+  BenefitProfile,
+  PricingBlock,
+  Recommendation,
+  ProfileSnapshot,
+  ProductDocument,
+} from "@/lib/product-v8";
+
+// ──────────────────────── moved helpers (from productIntel.ts) ────────────────────────
+
+const PRIORITY_RETAILER_RE =
+  /(sephora|ulta|boots|lookfantastic|cultbeauty|amazon|walmart|target|cerave|theordinary|paulaschoice|influenster|reddit|cosdna|skincarisma|ewg|spacenk|feelunique|harrods|cult beauty)/i;
+
+function today(): string {
+  return new Date().toISOString().slice(0, 10);
+}
+
+/** Build a URL-safe slug from brand + name (+ size), with a fallback.
+ *  If the name already begins with the brand, the brand is not duplicated. */
+export function slugifyReport(
+  brand: string | null,
+  name: string | null,
+  size: string | null,
+  fallbackIdentifier: string,
+): string {
+  const b = (brand ?? "").trim();
+  const n = (name ?? "").trim();
+  const s = (size ?? "").trim();
+  // Avoid "lumenis-lumenis-..." when the name begins with the brand.
+  const nameStartsWithBrand =
+    b.length > 0 && n.toLowerCase().startsWith(b.toLowerCase());
+  const parts = (nameStartsWithBrand ? [n, s] : [b, n, s]).filter(
+    (x) => x.length > 0,
+  );
+  const base = parts.length ? parts.join(" ") : fallbackIdentifier;
+  return base
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "")
+    .slice(0, 80);
+}
+
+/** Pick the most authoritative fetched pages to feed the model. */
+function pickContextPages(
+  fetched: FetchedPage[],
+  max = 6,
+): FetchedPage[] {
+  const seen = new Set<string>();
+  const deduped = fetched.filter((p) => {
+    if (seen.has(p.url)) return false;
+    seen.add(p.url);
+    return p.text.length > 0;
+  });
+  const ranked = [...deduped].sort((a, b) => {
+    const ap = PRIORITY_RETAILER_RE.test(a.url) ? 0 : 1;
+    const bp = PRIORITY_RETAILER_RE.test(b.url) ? 0 : 1;
+    return ap - bp;
+  });
+  return ranked.slice(0, max);
+}
+
+/** Choose a product image (og:image) preferring priority retailers. */
+function pickProductImage(fetched: FetchedPage[]): string | null {
+  const withImg = fetched.filter((p) => p.image);
+  if (withImg.length === 0) return null;
+  return (
+    withImg.find((p) => PRIORITY_RETAILER_RE.test(p.url))?.image ??
+    withImg[0].image
+  );
+}
+
+// ──────────────────────── shared types ────────────────────────
+
+/** Progress callback shape — consumed by the status route's onProgress. */
+export interface ProgressCb {
+  (p: {
+    step: string; // agent name / phase
+    round: number; // agent index (1-based)
+    log?: string;
+    resource?: Resource;
+    visitedUrl?: string;
+  }): void;
+}
+
+export interface BootstrapResult {
+  brand: string;
+  name: string;
+  size: string;
+  sku: string;
+  category: string;
+  tagline: string;
+  imageUrl: string | null;
+  inciList: { inciName: string; concentration: number | null }[];
+}
+
+/** Neutral profile used for the product-scoped recommendations run. */
+export const NEUTRAL_PROFILE: ProfileSnapshot = {
+  skinType: "",
+  concerns: [],
+  conditions: [],
+  allergies: [],
+  fitzpatrick: "",
+  age: null,
+  lifestyle: [],
+};
+
+// ──────────────────────── runAgentSlice ────────────────────────
+
+interface AgentSliceOpts {
+  role: string;
+  brief: string;
+  input: unknown;
+  onProgress?: ProgressCb;
+  round: number;
+  /** Seeded search queries; if omitted, the slice does no research phase. */
+  seedQueries?: string[];
+}
+
+/**
+ * The reusable agent unit: a short targeted research phase (Brave search +
+ * page fetch, reported via onProgress) followed by one synthesis LLM call
+ * with the shared system prompt + the domain brief + the structured input.
+ * Returns the parsed JSON slice, typed at the call site.
+ */
+export async function runAgentSlice<T>(opts: AgentSliceOpts): Promise<T> {
+  const { role, brief, input, onProgress, round, seedQueries } = opts;
+
+  const fetched: FetchedPage[] = [];
+  if (seedQueries && seedQueries.length > 0) {
+    const allResults: BraveResult[] = [];
+    for (const q of seedQueries.slice(0, 4)) {
+      const r = await braveSearch(q, 5);
+      allResults.push(...r);
+    }
+    // Dedup by URL, fetch top pages.
+    const seen = new Set<string>();
+    const top: BraveResult[] = [];
+    for (const r of allResults) {
+      if (seen.has(r.url)) continue;
+      seen.add(r.url);
+      top.push(r);
+      if (top.length >= 5) break;
+    }
+    for (const r of top) {
+      onProgress?.({
+        step: role,
+        round,
+        resource: { url: r.url, description: r.title, visited: false, content: null },
+      });
+    }
+    const pages = await Promise.all(top.map((r) => fetchPageText(r.url)));
+    for (const page of pages) {
+      if (page) {
+        fetched.push(page);
+        onProgress?.({ step: role, round, visitedUrl: page.url });
+      }
+    }
+  }
+
+  const context = pickContextPages(fetched);
+  const contextBlock = context.length > 0
+    ? context
+        .map((p, i) => `--- SOURCE ${i + 1}: ${p.url} ---\nTitle: ${p.title}\n${p.text}`)
+        .join("\n\n")
+    : "(no fetched research context — rely on your own knowledge + the input)";
+
+  const userMessage =
+    `${brief}\n\n## INPUT\n${JSON.stringify(input, null, 2)}\n\n` +
+    `Today: ${today()}\n\n## RESEARCH CONTEXT\n${contextBlock}\n\n` +
+    `Return ONLY the JSON object/array matching your target interface. No prose, no markdown fences.`;
+
+  const content = await chatWithRetry({
+    system: SHARED_SYSTEM_PROMPT,
+    user: userMessage,
+    json: true,
+    temperature: 0.2,
+  });
+
+  return parseLlmJson<T>(content);
+}
+
+// ──────────────────────── bootstrap ────────────────────────
+
+/**
+ * Pre-step (not a briefed agent): resolve product identity (brand, name, size,
+ * sku, category, tagline, image) and the raw INCI list with declared
+ * concentrations. Feeds agent 01. Seeds context by fetching a pasted URL
+ * directly, then Brave-searches the identifier.
+ */
+export async function bootstrapProduct(opts: {
+  identifier: string;
+  type: IdentifierType;
+  onProgress?: ProgressCb;
+}): Promise<BootstrapResult> {
+  const { identifier, type, onProgress } = opts;
+  const round = 0; // bootstrap is phase 0
+  onProgress?.({ step: "bootstrap", round, log: `Resolving ${type}: ${identifier}` });
+
+  const seeded: FetchedPage[] = [];
+  let query = identifier;
+  if (type === "url") {
+    const page = await fetchPageText(identifier);
+    if (page) {
+      seeded.push(page);
+      if (page.title) query = `${page.title} skincare ingredients`;
+    }
+  }
+
+  const results = type === "barcode"
+    ? await braveSearch(identifier, 8)
+    : await braveSearch(query, 8);
+
+  const fetchedRaw = await Promise.all(results.slice(0, 6).map((r) => fetchPageText(r.url)));
+  const fetched = [...seeded, ...fetchedRaw.filter((p): p is FetchedPage => p !== null)];
+  for (const f of fetched) onProgress?.({ step: "bootstrap", round, visitedUrl: f.url });
+
+  const imageUrl = pickProductImage(fetched);
+  const context = pickContextPages(fetched);
+  if (context.length === 0) {
+    throw new Error(
+      "Could not fetch any usable product pages. Try a more specific name or a direct product URL.",
+    );
+  }
+  const contextBlock = context
+    .map((p, i) => `--- SOURCE ${i + 1}: ${p.url} ---\nTitle: ${p.title}\n${p.text}`)
+    .join("\n\n");
+
+  const brief =
+    `Extract the product identity and the FULL INCI ingredient list with declared concentrations (if disclosed).\n` +
+    `Return JSON: { "brand", "name", "size", "sku", "category", "tagline", "imageUrl", "inciList": [{ "inciName", "concentration": number|null }] }.\n` +
+    `If a field is unknown, use null (inciList concentration null when not disclosed). Copy ingredient names verbatim.`;
+
+  const userMessage =
+    `Product identifier: ${identifier} (type: ${type})\nToday: ${today()}\n\n` +
+    `## RESEARCH CONTEXT\n${contextBlock}\n\nReturn ONLY the JSON object.`;
+
+  const content = await chatWithRetry({
+    system: SHARED_SYSTEM_PROMPT,
+    user: userMessage,
+    json: true,
+    temperature: 0.1,
+  });
+
+  const parsed = parseLlmJson<BootstrapResult>(content);
+  // Prefer the og:image we extracted ourselves if the model didn't surface one.
+  if (!parsed.imageUrl && imageUrl) parsed.imageUrl = imageUrl;
+  if (!parsed.tagline) parsed.tagline = "";
+  if (!parsed.size) parsed.size = "";
+  if (!parsed.category) parsed.category = "";
+  if (!parsed.sku) parsed.sku = "";
+  return parsed;
+}
+
+// ──────────────────────── the 5 LLM agents ────────────────────────
+
+/** Agent 01 — Ingredients → Ingredient[]. */
+export async function runIngredientsAgent(
+  b: BootstrapResult,
+  onProgress?: ProgressCb,
+): Promise<Ingredient[]> {
+  const input = {
+    product: { name: b.name, brand: b.brand, sku: b.sku },
+    ingredients: b.inciList.map((i) => ({
+      inciName: i.inciName,
+      concentration: { value: i.concentration, unit: "%" },
+    })),
+  };
+  const queries = [
+    `${b.brand} ${b.name} ingredients INCI`,
+    ...b.inciList.slice(0, 3).map((i) => `${i.inciName} clinical study skin`),
+  ];
+  return runAgentSlice<Ingredient[]>({
+    role: "ingredients",
+    brief: BRIEF_INGREDIENTS,
+    input,
+    onProgress,
+    round: 1,
+    seedQueries: queries,
+  });
+}
+
+/** Agent 05 — Pricing → PricingBlock. */
+export async function runPricingAgent(
+  b: BootstrapResult,
+  onProgress?: ProgressCb,
+): Promise<PricingBlock> {
+  const input = { product: { name: b.name, brand: b.brand, sku: b.sku, size: b.size } };
+  const queries = [
+    `${b.brand} ${b.name} ${b.size} price`,
+    `${b.brand} ${b.name} cult beauty space nk sephora boots`,
+  ];
+  return runAgentSlice<PricingBlock>({
+    role: "pricing",
+    brief: BRIEF_PRICING,
+    input,
+    onProgress,
+    round: 2,
+    seedQueries: queries,
+  });
+}
+
+/** Agent 02 — Social Intelligence → SocialIntelligence. */
+export async function runSocialAgent(
+  b: BootstrapResult,
+  ingredients: Ingredient[],
+  onProgress?: ProgressCb,
+): Promise<SocialIntelligence> {
+  const seedNames = ingredients.slice(0, 4).map((i) => i.inciName);
+  const input = {
+    product: { name: b.name, brand: b.brand, sku: b.sku },
+    ingredients: seedNames,
+    windowDays: 30,
+  };
+  const queries = [
+    `${b.brand} ${b.name} reddit review`,
+    `${b.brand} ${b.name} tiktok instagram`,
+  ];
+  return runAgentSlice<SocialIntelligence>({
+    role: "social",
+    brief: BRIEF_SOCIAL,
+    input,
+    onProgress,
+    round: 3,
+    seedQueries: queries,
+  });
+}
+
+/** Agent 03 — Benefit Profile → BenefitProfile. */
+export async function runBenefitAgent(
+  b: BootstrapResult,
+  ingredients: Ingredient[],
+  onProgress?: ProgressCb,
+): Promise<BenefitProfile> {
+  const input = {
+    product: { name: b.name, brand: b.brand, sku: b.sku },
+    ingredients: ingredients.map((i) => ({
+      inciName: i.inciName,
+      level: i.level,
+      evidenceLevel: i.evidenceLevel,
+      positives: i.positives,
+    })),
+  };
+  const queries = [
+    `${b.brand} ${b.name} clinical study efficacy`,
+    ...ingredients.slice(0, 2).map((i) => `${i.inciName} clinical study skin barrier`),
+  ];
+  return runAgentSlice<BenefitProfile>({
+    role: "benefit",
+    brief: BRIEF_BENEFIT,
+    input,
+    onProgress,
+    round: 4,
+    seedQueries: queries,
+  });
+}
+
+/** Agent 06 — Recommendations → Recommendation[] (3 types, 2 items each). */
+export async function runRecommendationsAgent(
+  b: BootstrapResult,
+  ingredients: Ingredient[],
+  pricing: PricingBlock,
+  profile: ProfileSnapshot,
+  onProgress?: ProgressCb,
+): Promise<Recommendation[]> {
+  const input = {
+    product: {
+      name: b.name,
+      brand: b.brand,
+      sku: b.sku,
+      size: b.size,
+      pricing: {
+        bestPrice: { amount: pricing.bestPrice.amount, currency: pricing.bestPrice.currency },
+      },
+    },
+    ingredients: ingredients.map((i) => ({ id: i.id, inciName: i.inciName, benefits: i.benefits, level: i.level })),
+    userProfile: profile,
+  };
+  const queries = [
+    `${b.brand} ${b.name} alternative dupe similar serum`,
+    `best ${b.category || "skincare"} budget alternative ${b.size}`,
+  ];
+  return runAgentSlice<Recommendation[]>({
+    role: "recommendations",
+    brief: BRIEF_RECOMMENDATIONS,
+    input,
+    onProgress,
+    round: 6, // runs in the final phase (after personas)
+    seedQueries: queries,
+  });
+}
