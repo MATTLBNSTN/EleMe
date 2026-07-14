@@ -11,7 +11,7 @@ To see it working after implementation: ensure `OPENROUTER_API_KEY` and `BRAVE_S
 ## Progress
 
 - [x] (2026-07-13) M1 — DB migrations (`match_scores`, `user_recs`) + `v8-prompts.ts` prompts module. Committed.
-- [ ] M2 — Deterministic engines: `computePersonas` + `computeMatchScore` + `parseProfile`; `getMatchScore` rewritten to compute-and-cache; demo seed persona ids aligned to brief 04.
+- [x] (2026-07-13) M2 — Deterministic engines: `computePersonas` + `computeMatchScore` + `parseProfile`; `getMatchScore` rewritten to compute-and-cache; demo seed persona ids aligned to brief 04. Committed.
 - [ ] M3 — `runAgentSlice` + `bootstrapProduct` + the 5 LLM agent slice functions (ingredients, social, benefit, pricing, recommendations-neutral).
 - [ ] M4 — `runV8Pipeline` orchestrator (DAG order) + `persistV8Report`.
 - [ ] M5 — Personalized recommendations background route `/api/recommendations/[productId]` + `PersonalizedRecommendations` client island.
@@ -24,6 +24,10 @@ To see it working after implementation: ensure `OPENROUTER_API_KEY` and `BRAVE_S
   Evidence: `src/lib/agent/v8-prompts.ts` uses `readFileSync` with an `existsSync` guard + a missing-file warning; the 8 exports load with non-zero lengths (shared=3400, ingredients=4892, social=4909, benefit=4928, personas=4499, pricing=4477, recommendations=6935, match-score=6617).
 - Observation: M1 migrations are idempotent — calling `getDb()` twice creates both new tables exactly once.
   Evidence: `SELECT name FROM sqlite_master WHERE name IN ('match_scores','user_recs')` returns exactly two rows after a double-`getDb()` run.
+- Observation: the demo doc (Lumenis) has 5 verified ingredients + 1 claimed, so computePersonas hype-skeptic = 88 (50 + 5×8 − 1×5 + 3); the retinol+rosacea combo on the brief-07 example profile caps tolerance at 10 (20 − 8 retinol-rosacea − 2 retinol-outdoor) and the overall score is 67/100 — distinct from the old hardcoded 89.
+  Evidence: `npx tsx scripts/verify-engines.ts` output — personas 88/66/68/82%, match score 67, tolerance 10 ≤ 17 (cap applied).
+- Observation: brief 04's high-roi price-deviation rule ("−1 per £10 above category median") needs a category median the data model does not carry; computePersonas uses averageRetail as the baseline (deviation 0) and notes the gap in `source.notes` rather than fabricating a median.
+  Evidence: `price-deviation penalty skipped: category median unavailable` in the high-roi source notes.
 
 ## Decision Log
 

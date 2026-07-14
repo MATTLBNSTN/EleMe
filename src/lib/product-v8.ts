@@ -13,6 +13,8 @@
 
 import { getDb } from "@/lib/db";
 import type { ProductRow } from "@/lib/products";
+import { getProfile } from "@/lib/users";
+import { computeMatchScore, parseProfile, isEmptyProfile } from "@/lib/agent/matchScore";
 
 // ──────────────────────── SHARED ────────────────────────
 
@@ -172,10 +174,11 @@ export interface Persona {
 }
 
 // ──────────────────── MATCH SCORE (personalized) ────────────────────
-// Delivered separately — depends on UserSkinProfile (existing `profiles`
-// table). For this slice it is seeded for the demo product only; the
-// computation engine is a follow-up plan. Read via getMatchScore(), never
-// out of the product document (it is user-scoped, not product-scoped).
+// User-scoped (one row per product+user), so it never lives in the
+// product-scoped document. Computed at view time by computeMatchScore
+// (brief 07's deterministic formulas, src/lib/agent/matchScore.ts) and
+// cached in the match_scores table. Read via getMatchScore(), never out
+// of the document.
 
 export interface MatchScore {
   productId: string;
@@ -321,90 +324,86 @@ export function upsertV8Document(productId: number, doc: ProductDocument): void 
 }
 
 /**
- * Personalized match score for a product + user. For this slice, returns
- * the seeded demo MatchScore for the Lumenis demo product (when userId is
- * present) and null otherwise. The future match-score plan replaces this
- * function body and adds a match_scores table; the signature and call site
- * do not change.
+ * Personalized match score for a product + user. Loads the user's profile,
+ * computes the 4-subscore weighted score (computeMatchScore, brief 07),
+ * and caches it in match_scores. Returns null when there is no logged-in
+ * user, no profile, or no v8 document — the page panel renders its
+ * "complete your profile" state in that case. The cache TTL defaults to
+ * 7 days (MATCH_SCORE_TTL_HOURS env).
  */
-export function getMatchScore(
-  _productId: number,
-  userId: number | null,
-): MatchScore | null {
+export function getMatchScore(productId: number, userId: number | null): MatchScore | null {
   if (userId == null) return null;
-  const demo = getDemoMatchScore();
-  if (demo == null) return null;
-  return demo;
+  const profileRow = getProfile(userId);
+  if (!profileRow) return null;
+  const profile = parseProfile(profileRow);
+  if (isEmptyProfile(profile)) return null;
+  const doc = getV8Document(productId);
+  if (!doc) return null;
+
+  const ttlHours = Number(process.env.MATCH_SCORE_TTL_HOURS ?? 168);
+  const cached = getDb()
+    .prepare(
+      "SELECT score, breakdown_json, methodology, profile_snapshot_json, computed_at FROM match_scores WHERE product_id = ? AND user_id = ?",
+    )
+    .get(productId, userId) as
+    | {
+        score: number;
+        breakdown_json: string;
+        methodology: string;
+        profile_snapshot_json: string;
+        computed_at: string;
+      }
+    | undefined;
+  if (cached) {
+    const ageMs = Date.now() - new Date(cached.computed_at).getTime();
+    if (ageMs < ttlHours * 3600_000) {
+      return {
+        productId: doc.id,
+        userProfileId: userId,
+        score: cached.score,
+        breakdown: JSON.parse(cached.breakdown_json) as MatchBreakdownItem[],
+        methodology: cached.methodology,
+        profileSnapshot: JSON.parse(cached.profile_snapshot_json) as ProfileSnapshot,
+        computedAt: cached.computed_at,
+        source: {
+          id: `match-score-${doc.id}-user-${userId}`,
+          type: "meta-analysis",
+          title: "Personalized match score computation",
+          retrievedAt: cached.computed_at,
+          confidence: 0.85,
+          notes: "Cached computation.",
+        },
+      };
+    }
+  }
+
+  const ms = computeMatchScore(doc, profile, userId);
+  getDb()
+    .prepare(
+      `INSERT INTO match_scores (product_id, user_id, score, breakdown_json, methodology, profile_snapshot_json, computed_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(product_id, user_id) DO UPDATE SET
+         score = excluded.score,
+         breakdown_json = excluded.breakdown_json,
+         methodology = excluded.methodology,
+         profile_snapshot_json = excluded.profile_snapshot_json,
+         computed_at = excluded.computed_at`,
+    )
+    .run(
+      productId,
+      userId,
+      ms.score,
+      JSON.stringify(ms.breakdown),
+      ms.methodology,
+      JSON.stringify(ms.profileSnapshot),
+      ms.computedAt,
+    );
+  return ms;
 }
 
 // ──────────────────────── DEMO SEED ────────────────────────
 
 const DEMO_SLUG = "lumenis-peptide-barrier-serum";
-
-/** Demo MatchScore (matches the breakdown in newproductpage.html). */
-function getDemoMatchScore(): MatchScore | null {
-  const anchor = getDemoProductId();
-  if (anchor == null) return null;
-  return {
-    productId: "lum-pbs-30",
-    userProfileId: 0, // demo: not tied to a real profile
-    score: 89,
-    breakdown: [
-      {
-        name: "Ingredient quality",
-        score: 28,
-        maxScore: 30,
-        weightPct: 30,
-        barWidthPct: 93,
-        drivenBy: ["concerns", "fitzpatrick"],
-      },
-      {
-        name: "Skin-type fit",
-        score: 24,
-        maxScore: 25,
-        weightPct: 25,
-        barWidthPct: 96,
-        drivenBy: ["skin_type"],
-      },
-      {
-        name: "Concern alignment",
-        score: 20,
-        maxScore: 25,
-        weightPct: 25,
-        barWidthPct: 80,
-        drivenBy: ["concerns", "conditions"],
-      },
-      {
-        name: "Tolerance risk",
-        score: 17,
-        maxScore: 20,
-        weightPct: 20,
-        barWidthPct: 85,
-        drivenBy: ["conditions", "age", "lifestyle"],
-      },
-    ],
-    methodology:
-      "Weighted sum: quality (30%) + type fit (25%) + concerns (25%) + inverse irritation risk (20%). Your profile: combination, barrier-compromised, mild rosacea flags. Retinol level caps the tolerance subscore.",
-    profileSnapshot: {
-      skinType: "combination",
-      concerns: ["barrier-compromised"],
-      conditions: ["mild rosacea"],
-      allergies: [],
-      fitzpatrick: "III",
-      age: 34,
-      lifestyle: ["outdoor"],
-    },
-    computedAt: "2026-07-13T00:00:00Z",
-    source: {
-      id: "demo-match-methodology",
-      type: "meta-analysis",
-      title: "SkinAnalyst Pro match-score weights (demo)",
-      retrievedAt: "2026-07-13T00:00:00Z",
-      confidence: 0.6,
-      notes: "Seeded demo weights; real methodology arrives with the match-score engine plan.",
-    },
-  };
-}
 
 /** Resolve the demo product's DB id by slug, or null if not seeded. */
 function getDemoProductId(): number | null {
@@ -761,7 +760,7 @@ function buildDemoDocument(): ProductDocument {
         source: src("demo-persona-1", "crowdsourced", "Persona derivation", 0.6),
       },
       {
-        id: "high-roi-investor",
+        id: "high-roi",
         name: "The High-ROI Investor",
         matchPercentage: 94,
         description:
@@ -781,7 +780,7 @@ function buildDemoDocument(): ProductDocument {
         source: src("demo-persona-3", "crowdsourced", "Persona derivation", 0.6),
       },
       {
-        id: "time-poor-decision-maker",
+        id: "time-poor",
         name: "The Time-Poor Decision Maker",
         matchPercentage: 88,
         description:
