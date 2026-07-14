@@ -57,18 +57,21 @@ const SKIN_TYPES = ["", "oily", "dry", "combination", "sensitive", "normal"];
 
 // Concerns sourced from concerns.txt (10 ageing/skin concerns). Stored as
 // short slugs in the `concerns` column — separate from `conditions`, which
-// holds clinical conditions like acne/rosacea.
+// holds clinical conditions like acne/rosacea. Labels are intentionally
+// consumer-friendly (reviewed with the user group); the `value` slugs stay
+// clinical/stable so existing profiles, persistence, and the match-score
+// CONCERN_MAP logic are unaffected by label rewording.
 const CONCERNS: { value: string; label: string }[] = [
-  { value: "facial-volume-loss", label: "Loss of facial volume and density" },
-  { value: "micro-wrinkles", label: "Micro-wrinkles and expression lines" },
-  { value: "firmness-loss", label: "Loss of structural firmness and elasticity" },
-  { value: "environmental-damage", label: "Environmental and oxidative stress damage" },
-  { value: "barrier-impairment", label: "Impaired skin barrier function" },
-  { value: "sluggish-turnover", label: "Sluggish cellular turnover and renewal" },
-  { value: "hyperpigmentation", label: "Deep-set hyperpigmentation and age spots" },
-  { value: "radiance-loss", label: "Loss of youthful radiance and luminosity" },
-  { value: "rough-texture", label: "Rough or uneven surface micro-relief" },
-  { value: "dehydration", label: "Chronic dehydration and moisture depletion" },
+  { value: "facial-volume-loss", label: "Loss of plumpness & fullness" },
+  { value: "micro-wrinkles", label: "Fine lines & wrinkles" },
+  { value: "firmness-loss", label: "Sagging & loss of bounce" },
+  { value: "environmental-damage", label: "Damage from pollution & daily stress" },
+  { value: "barrier-impairment", label: "Sensitive, easily irritated skin" },
+  { value: "sluggish-turnover", label: "Dull, lacklustre skin" },
+  { value: "hyperpigmentation", label: "Dark spots & uneven tone" },
+  { value: "radiance-loss", label: "Loss of glow & radiance" },
+  { value: "rough-texture", label: "Rough or uneven texture" },
+  { value: "dehydration", label: "Dry, dehydrated skin" },
 ];
 
 // Allergy candidates sourced from ingredients.md (A–Z ingredient index).
