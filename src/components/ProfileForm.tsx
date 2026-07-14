@@ -17,18 +17,19 @@ const FITZPATRICK: {
   value: string;
   label: string;
   color: string;
+  image: string;
   skinType: string;
   skinColor: string;
   sunburn: string;
   tanning: string;
   cancerRisk: string;
 }[] = [
-  { value: "I", label: "Type I", color: "#F4D0B5", skinType: "Skin Type I", skinColor: "Light, pale white", sunburn: "Always burns", tanning: "Never tans", cancerRisk: "Greatest risk" },
-  { value: "II", label: "Type II", color: "#E2B997", skinType: "Skin Type II", skinColor: "White, fair", sunburn: "Usually burns", tanning: "Tans with difficulty", cancerRisk: "High risk" },
-  { value: "III", label: "Type III", color: "#C89B7B", skinType: "Skin Type III", skinColor: "Medium, white to olive", sunburn: "Sometimes mild burns", tanning: "Gradually tans to olive", cancerRisk: "High risk" },
-  { value: "IV", label: "Type IV", color: "#A37050", skinType: "Skin Type IV", skinColor: "Beige olive, moderate brown", sunburn: "Rarely burns", tanning: "Easy tans to moderate brown", cancerRisk: "At risk" },
-  { value: "V", label: "Type V", color: "#6C422C", skinType: "Skin Type V", skinColor: "Brown, dark brown", sunburn: "Very rarely burns", tanning: "Tans very easily", cancerRisk: "Relatively rare" },
-  { value: "VI", label: "Type VI", color: "#372318", skinType: "Skin Type VI", skinColor: "Very dark brown to black", sunburn: "Never burns", tanning: "Always tans", cancerRisk: "Relatively rare" },
+  { value: "I", label: "Type I", color: "#F4D0B5", image: "/img/Fitz1.jpg", skinType: "Skin Type I", skinColor: "Light, pale white", sunburn: "Always burns", tanning: "Never tans", cancerRisk: "Greatest risk" },
+  { value: "II", label: "Type II", color: "#E2B997", image: "/img/Fitz2.jpg", skinType: "Skin Type II", skinColor: "White, fair", sunburn: "Usually burns", tanning: "Tans with difficulty", cancerRisk: "High risk" },
+  { value: "III", label: "Type III", color: "#C89B7B", image: "/img/Fitz3.jpg", skinType: "Skin Type III", skinColor: "Medium, white to olive", sunburn: "Sometimes mild burns", tanning: "Gradually tans to olive", cancerRisk: "High risk" },
+  { value: "IV", label: "Type IV", color: "#A37050", image: "/img/Fitz4.jpg", skinType: "Skin Type IV", skinColor: "Beige olive, moderate brown", sunburn: "Rarely burns", tanning: "Easy tans to moderate brown", cancerRisk: "At risk" },
+  { value: "V", label: "Type V", color: "#6C422C", image: "/img/Fitz5.jpg", skinType: "Skin Type V", skinColor: "Brown, dark brown", sunburn: "Very rarely burns", tanning: "Tans very easily", cancerRisk: "Relatively rare" },
+  { value: "VI", label: "Type VI", color: "#372318", image: "/img/Fitz6.jpg", skinType: "Skin Type VI", skinColor: "Very dark brown to black", sunburn: "Never burns", tanning: "Always tans", cancerRisk: "Relatively rare" },
 ];
 
 const FOUNDATIONS: { value: string; desc: string }[] = [
@@ -277,9 +278,23 @@ export default function ProfileForm({
                     aria-describedby={showTip ? tipId : undefined}
                     className="sr-only peer"
                   />
-                  <div
-                    className="w-16 h-16 rounded-full border-2 border-transparent group-hover:border-primary transition-all shadow-sm peer-checked:border-primary peer-checked:scale-105 peer-checked:shadow-md"
-                    style={{ backgroundColor: f.color }}
+                  {/*
+                    FITZ-2: persona icon (public/img/FitzN.jpg) replaces the
+                    flat color swatch. Plain <img> (not next/image) matches
+                    the project's ProductImage/PersonasPanel convention and
+                    avoids remotePatterns config for these local assets.
+                    alt="" — decorative: the "Type N" label + the hover/focus
+                    tooltip already convey the skin type to AT users, so a
+                    redundant alt would double-announce. w-20 (80px) is a
+                    touch larger than the old 16 (64px) swatch so the face
+                    detail stays visible; object-cover + rounded-full keep the
+                    circular look and the selection border/scale feedback.
+                  */}
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={f.image}
+                    alt=""
+                    className="w-20 h-20 rounded-full border-2 border-transparent object-cover group-hover:border-primary transition-all shadow-sm peer-checked:border-primary peer-checked:scale-105 peer-checked:shadow-md"
                   />
                   <span className="font-label-sm text-label-sm text-on-surface-variant uppercase tracking-wider peer-checked:text-on-surface peer-checked:font-bold">
                     {f.label}
