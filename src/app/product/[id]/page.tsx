@@ -12,6 +12,9 @@ import {
   getAgentResources,
 } from "@/lib/agent/db";
 import { getV8Document, getMatchScore } from "@/lib/product-v8";
+import { getUserRecs } from "@/lib/agent/userRecs";
+import { getProfile } from "@/lib/users";
+import { parseProfile, isEmptyProfile } from "@/lib/agent/matchScore";
 import { getSession } from "@/lib/session";
 
 export default async function ProductPage({
@@ -34,11 +37,32 @@ export default async function ProductPage({
 
   if (v8Doc) {
     const session = await getSession();
-    const matchScore = getMatchScore(productId, session?.userId ?? null);
+    const userId = session?.userId ?? null;
+    const matchScore = getMatchScore(productId, userId);
+
+    // Personalized recommendations: if the user is logged in with a profile,
+    // check the per-user cache (populated by /api/recommendations/[productId]).
+    // A cache miss returns null here and the client island fetches + swaps.
+    let personalizedRecs = null;
+    let hasProfile = false;
+    if (userId) {
+      const profileRow = getProfile(userId);
+      hasProfile = !!profileRow && !isEmptyProfile(parseProfile(profileRow));
+      if (hasProfile) {
+        const cached = getUserRecs(productId, userId);
+        if (cached?.status === "done") personalizedRecs = cached.recs;
+      }
+    }
     return (
       <>
         <TopNav />
-        <ProductPageV8 product={data.product} doc={v8Doc} matchScore={matchScore} />
+        <ProductPageV8
+          product={data.product}
+          doc={v8Doc}
+          matchScore={matchScore}
+          personalizedRecs={personalizedRecs}
+          hasProfile={hasProfile}
+        />
         {agentRun && (
           <div className="max-w-container-max mx-auto px-md md:px-gutter pb-gutter">
             <AgentProcess

@@ -1,20 +1,31 @@
-import type { ProductDocument, MatchScore, ProductRow } from "@/lib/product-v8";
+import type { ProductDocument, MatchScore, ProductRow, Recommendation } from "@/lib/product-v8";
 import IngredientsPanel from "./IngredientsPanel";
 import SocialIntelligencePanel from "./SocialIntelligencePanel";
 import BenefitProfilePanel from "./BenefitProfilePanel";
 import PersonasPanel from "./PersonasPanel";
 import ProductSummaryPanel from "./ProductSummaryPanel";
 import MatchScorePanel from "./MatchScorePanel";
-import RecommendationsPanel from "./RecommendationsPanel";
+import PersonalizedRecommendations from "./PersonalizedRecommendations";
 
 interface Props {
   product: ProductRow;
   doc: ProductDocument;
   matchScore: MatchScore | null;
+  /** Per-user recs from the background route's cache, if present on first paint. */
+  personalizedRecs: Recommendation[] | null;
+  /** Whether the logged-in user has a profile (enables the personalized fetch). */
+  hasProfile: boolean;
 }
 
-export default function ProductPageV8({ product: _product, doc, matchScore }: Props) {
+export default function ProductPageV8({
+  product: _product,
+  doc,
+  matchScore,
+  personalizedRecs,
+  hasProfile,
+}: Props) {
   void _product;
+  const productId = _product.id;
   return (
     <main id="main" className="font-swiss text-ink bg-canvas">
       {/* Page header (product title bar). No search box — deliberately removed. */}
@@ -69,7 +80,12 @@ export default function ProductPageV8({ product: _product, doc, matchScore }: Pr
         {/* Right panel */}
         <div className="flex flex-col gap-2">
           <MatchScorePanel matchScore={matchScore} />
-          <RecommendationsPanel recommendations={doc.recommendations} />
+          <PersonalizedRecommendations
+            productId={productId}
+            neutralRecs={doc.recommendations}
+            personalizedRecs={personalizedRecs}
+            hasProfile={hasProfile}
+          />
         </div>
       </div>
     </main>
