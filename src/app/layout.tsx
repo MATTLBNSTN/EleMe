@@ -1,4 +1,5 @@
 import type { Metadata, Viewport } from "next";
+import Script from "next/script";
 import { Plus_Jakarta_Sans, Inter } from "next/font/google";
 import "./globals.css";
 
@@ -58,7 +59,17 @@ export default function RootLayout({
           rel="stylesheet"
           href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL,GRAD@20..48,100..700,0..1,-50..200&display=swap"
         />
-        <script dangerouslySetInnerHTML={{ __html: iconFontReady }} />
+        {/*
+          ICON-1: toggle html.icons-ready once the Material Symbols font is
+          confirmed loaded. Rendered via next/script (not a raw <script>) so
+          Next.js 16 actually executes it client-side — raw <script> tags in
+          Server Components are emitted but never run, leaving icons hidden.
+          beforeInteractive injects into <head> and runs before hydration so
+          the class is toggled at first paint (no raw ligature flash).
+        */}
+        <Script id="icon-font-ready" strategy="beforeInteractive">
+          {iconFontReady}
+        </Script>
       </head>
       <body className="min-h-full flex flex-col bg-surface text-on-surface font-body-md">
         <a href="#main" className="skip-link">
