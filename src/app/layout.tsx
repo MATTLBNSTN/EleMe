@@ -52,6 +52,15 @@ export default function RootLayout({
     <html
       lang="en"
       className={`${plusJakarta.variable} ${inter.variable} h-full antialiased`}
+      // The icon-font-ready script (below) mutates documentElement.className
+      // before hydration (adds 'icons-ready' once the Material Symbols font
+      // loads), so the server-rendered className differs from the client DOM
+      // by that appended class. suppressHydrationWarning tells React to keep
+      // the DOM value — without it React would (a) warn and (b) reconcile the
+      // class away, re-hiding the icons the script just enabled. This is the
+      // documented pattern for inline-script DOM mutations (see Next.js
+      // "preventing-flash-before-hydration" guide).
+      suppressHydrationWarning
     >
       <head>
         {/* Material Symbols Outlined (icon font used throughout the mockups) */}
