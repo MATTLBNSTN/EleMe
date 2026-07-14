@@ -24,8 +24,8 @@ const FITZPATRICK: {
   tanning: string;
   cancerRisk: string;
 }[] = [
-  { value: "I", label: "Type I", color: "#F4D0B5", image: "/img/Fitz1.jpg", skinType: "Skin Type I", skinColor: "Light, pale white", sunburn: "Always burns", tanning: "Never tans", cancerRisk: "Greatest risk" },
-  { value: "II", label: "Type II", color: "#E2B997", image: "/img/Fitz2.jpg", skinType: "Skin Type II", skinColor: "White, fair", sunburn: "Usually burns", tanning: "Tans with difficulty", cancerRisk: "High risk" },
+  { value: "I", label: "Type I", color: "#F4D0B5", image: "/img/newfitz1.jpg", skinType: "Skin Type I", skinColor: "Light, pale white", sunburn: "Always burns", tanning: "Never tans", cancerRisk: "Greatest risk" },
+  { value: "II", label: "Type II", color: "#E2B997", image: "/img/newfitz2.jpg", skinType: "Skin Type II", skinColor: "White, fair", sunburn: "Usually burns", tanning: "Tans with difficulty", cancerRisk: "High risk" },
   { value: "III", label: "Type III", color: "#C89B7B", image: "/img/Fitz3.jpg", skinType: "Skin Type III", skinColor: "Medium, white to olive", sunburn: "Sometimes mild burns", tanning: "Gradually tans to olive", cancerRisk: "High risk" },
   { value: "IV", label: "Type IV", color: "#A37050", image: "/img/Fitz4.jpg", skinType: "Skin Type IV", skinColor: "Beige olive, moderate brown", sunburn: "Rarely burns", tanning: "Easy tans to moderate brown", cancerRisk: "At risk" },
   { value: "V", label: "Type V", color: "#6C422C", image: "/img/Fitz5.jpg", skinType: "Skin Type V", skinColor: "Brown, dark brown", sunburn: "Very rarely burns", tanning: "Tans very easily", cancerRisk: "Relatively rare" },
