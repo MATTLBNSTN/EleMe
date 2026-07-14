@@ -266,12 +266,18 @@ export async function bootstrapProduct(opts: {
   });
 
   const parsed = parseLlmJson<BootstrapResult>(content);
-  // Prefer the og:image we extracted ourselves if the model didn't surface one.
-  if (!parsed.imageUrl && imageUrl) parsed.imageUrl = imageUrl;
+  // Defensive coercion — the bootstrap LLM can return null/missing for any
+  // field, and the pipeline reads .length on several of them. Normalise to
+  // safe defaults so a malformed response can't crash the run downstream.
+  if (typeof parsed.brand !== "string") parsed.brand = "";
+  if (typeof parsed.name !== "string") parsed.name = "";
   if (!parsed.tagline) parsed.tagline = "";
   if (!parsed.size) parsed.size = "";
   if (!parsed.category) parsed.category = "";
   if (!parsed.sku) parsed.sku = "";
+  if (!Array.isArray(parsed.inciList)) parsed.inciList = [];
+  // Prefer the og:image we extracted ourselves if the model didn't surface one.
+  if (!parsed.imageUrl && imageUrl) parsed.imageUrl = imageUrl;
   return parsed;
 }
 
@@ -457,16 +463,22 @@ export async function runV8Pipeline(opts: {
   onProgress?.({ step: "bootstrap", round: 0, log: `Resolved: ${b.brand} ${b.name} (${b.inciList.length} INCI)` });
 
   // 2. Ingredients ‖ Pricing.
-  const [ingredients, pricing] = await Promise.all([
+  const [rawIngredients, rawPricing] = await Promise.all([
     runIngredientsAgent(b, onProgress),
     runPricingAgent(b, onProgress),
   ]);
+  // Coerce — an LLM slice can return null for a field the assemble/narrative
+  // reads with .length / .map; normalise so a malformed response can't crash.
+  const ingredients = coerceIngredients(rawIngredients);
+  const pricing = coercePricing(rawPricing, b);
 
   // 3. Social ‖ Benefit (both need ingredients).
-  const [socialIntelligence, benefitProfile] = await Promise.all([
+  const [rawSocial, rawBenefit] = await Promise.all([
     runSocialAgent(b, ingredients, onProgress).catch(() => emptySocial()),
     runBenefitAgent(b, ingredients, onProgress).catch(() => emptyBenefit()),
   ]);
+  const socialIntelligence = coerceSocial(rawSocial);
+  const benefitProfile = coerceBenefit(rawBenefit);
 
   // 4. Personas (pure TS) ‖ Recommendations (LLM, neutral profile).
   const attributes = buildAttributes(b, ingredients);
@@ -482,10 +494,12 @@ export async function runV8Pipeline(opts: {
     ingredients,
     pricing,
   };
-  const [personas, recommendations] = await Promise.all([
+  const [rawPersonas, rawRecs] = await Promise.all([
     Promise.resolve(computePersonas(partialDoc as unknown as ProductDocument)),
     runRecommendationsAgent(b, ingredients, pricing, NEUTRAL_PROFILE, onProgress).catch(() => [] as Recommendation[]),
   ]);
+  const personas = Array.isArray(rawPersonas) ? rawPersonas : [];
+  const recommendations = coerceRecommendations(rawRecs);
 
   // 5. Assemble the full ProductDocument.
   const now = new Date().toISOString();
@@ -530,17 +544,21 @@ export async function runV8Pipeline(opts: {
   return { productId, slug: partialId, imageUrl: b.imageUrl, narrative };
 }
 
-/** Short markdown summary of the run for finalizeAgentRun. */
+/** Short markdown summary of the run for finalizeAgentRun. Null-safe so a
+ *  partially-coerced doc can't throw here. */
 function buildNarrative(b: BootstrapResult, doc: ProductDocument): string {
+  const pricing = doc.pricing;
+  const social = doc.socialIntelligence;
+  const benefit = doc.benefitProfile;
   return [
-    `# ${b.brand} ${b.name}`,
+    `# ${b.brand || ""} ${b.name || ""}`.trim(),
     ``,
-    `- Resolved ${b.inciList.length} INCI entries; enriched ${doc.ingredients.length} ingredients.`,
-    `- Pricing: ${doc.pricing.retailers.length} retailers; best ${doc.pricing.bestPrice.formatted} at ${doc.pricing.bestRetailer}.`,
-    `- Social: ${doc.socialIntelligence.totalMentions} mentions over ${doc.socialIntelligence.windowDays}d; ${doc.socialIntelligence.themes.length} themes.`,
-    `- Benefit profile: ${doc.benefitProfile.dimensions.length} dimensions (verified vs claimed).`,
-    `- Personas: ${doc.personas.map((p) => `${p.id} ${p.matchPercentage}%`).join(", ")}.`,
-    `- Recommendations: ${doc.recommendations.map((r) => `${r.type} (${r.items.length})`).join(", ")}.`,
+    `- Resolved ${(b.inciList ?? []).length} INCI entries; enriched ${(doc.ingredients ?? []).length} ingredients.`,
+    `- Pricing: ${pricing?.retailers?.length ?? 0} retailers; best ${pricing?.bestPrice?.formatted ?? "—"} at ${pricing?.bestRetailer ?? "—"}.`,
+    `- Social: ${social?.totalMentions ?? 0} mentions over ${social?.windowDays ?? 0}d; ${social?.themes?.length ?? 0} themes.`,
+    `- Benefit profile: ${benefit?.dimensions?.length ?? 0} dimensions (verified vs claimed).`,
+    `- Personas: ${(doc.personas ?? []).map((p) => `${p.id} ${p.matchPercentage}%`).join(", ")}.`,
+    `- Recommendations: ${(doc.recommendations ?? []).map((r) => `${r.type} (${r.items?.length ?? 0})`).join(", ")}.`,
   ].join("\n");
 }
 
@@ -588,4 +606,85 @@ function emptyBenefit(): BenefitProfile {
       notes: "benefit agent failed or returned no data",
     },
   };
+}
+
+function emptyPricing(b: BootstrapResult): PricingBlock {
+  const money = { amount: 0, currency: "GBP", formatted: "—" };
+  return {
+    averageRetail: money,
+    bestPrice: money,
+    bestRetailer: "—",
+    retailers: [],
+    source: {
+      id: `pricing-empty-${b.sku || b.name}`,
+      type: "retailer" as SourceType,
+      title: "No pricing data",
+      retrievedAt: new Date().toISOString(),
+      confidence: 0.2,
+      notes: "pricing agent failed or returned no data",
+    },
+  };
+}
+
+/**
+ * Defence-in-depth: an LLM slice can return a well-shaped object with a null
+ * array field (e.g. `themes: null`). These coerce* helpers normalise such
+ * partial results in place — preserving whatever the agent DID return while
+ * guaranteeing no null arrays/objects reach the assemble step, the narrative,
+ * or the persisted v8 document (which the product page later maps over).
+ */
+function coerceSocial(s: SocialIntelligence | null | undefined): SocialIntelligence {
+  if (!s) return emptySocial();
+  if (!Array.isArray(s.themes)) s.themes = [];
+  if (!Array.isArray(s.topPosts)) s.topPosts = [];
+  if (!s.sentiment) s.sentiment = emptySocial().sentiment;
+  return s;
+}
+
+function coerceBenefit(bp: BenefitProfile | null | undefined): BenefitProfile {
+  if (!bp) return emptyBenefit();
+  if (!Array.isArray(bp.dimensions)) bp.dimensions = [];
+  return bp;
+}
+
+function coercePricing(
+  p: PricingBlock | null | undefined,
+  b: BootstrapResult,
+): PricingBlock {
+  if (!p || !p.bestPrice || !p.retailers) return emptyPricing(b);
+  if (!Array.isArray(p.retailers)) p.retailers = [];
+  return p;
+}
+
+function coerceIngredients(list: Ingredient[] | null | undefined): Ingredient[] {
+  if (!Array.isArray(list)) return [];
+  // Each ingredient's concentration/chatter must exist for the page render.
+  return list.map((i) => ({
+    ...i,
+    concentration: i.concentration ?? { value: null, unit: "%" },
+    chatter: i.chatter ?? { status: null, label: null },
+    benefits: Array.isArray(i.benefits) ? i.benefits : [],
+    level: i.level ?? "L2",
+    levelType: i.levelType ?? "BASE",
+    evidenceLevel: i.evidenceLevel ?? "claimed",
+    positives: i.positives ?? "",
+    negatives: i.negatives ?? "",
+    source: i.source ?? {
+      id: `ingredient-${i.inciName ?? "unknown"}`,
+      type: "ingredient-database" as SourceType,
+      title: "Ingredient data",
+      retrievedAt: new Date().toISOString(),
+      confidence: 0.3,
+    },
+  }));
+}
+
+function coerceRecommendations(
+  recs: Recommendation[] | null | undefined,
+): Recommendation[] {
+  if (!Array.isArray(recs)) return [];
+  return recs.map((r) => ({
+    ...r,
+    items: Array.isArray(r.items) ? r.items : [],
+  }));
 }
