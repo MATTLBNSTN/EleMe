@@ -29,7 +29,7 @@ const FITZPATRICK: {
   { value: "III", label: "Type III", color: "#C89B7B", image: "/img/Fitz3.jpg", skinType: "Skin Type III", skinColor: "Medium, white to olive", sunburn: "Sometimes mild burns", tanning: "Gradually tans to olive", cancerRisk: "High risk" },
   { value: "IV", label: "Type IV", color: "#A37050", image: "/img/Fitz4.jpg", skinType: "Skin Type IV", skinColor: "Beige olive, moderate brown", sunburn: "Rarely burns", tanning: "Easy tans to moderate brown", cancerRisk: "At risk" },
   { value: "V", label: "Type V", color: "#6C422C", image: "/img/Fitz5.jpg", skinType: "Skin Type V", skinColor: "Brown, dark brown", sunburn: "Very rarely burns", tanning: "Tans very easily", cancerRisk: "Relatively rare" },
-  { value: "VI", label: "Type VI", color: "#372318", image: "/img/Fitz6.jpg", skinType: "Skin Type VI", skinColor: "Very dark brown to black", sunburn: "Never burns", tanning: "Always tans", cancerRisk: "Relatively rare" },
+  { value: "VI", label: "Type VI", color: "#372318", image: "/img/Fitz6b.jpg", skinType: "Skin Type VI", skinColor: "Very dark brown to black", sunburn: "Never burns", tanning: "Always tans", cancerRisk: "Relatively rare" },
 ];
 
 const FOUNDATIONS: { value: string; desc: string }[] = [
