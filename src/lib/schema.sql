@@ -146,6 +146,34 @@ CREATE TABLE IF NOT EXISTS product_documents (
   last_updated   TEXT NOT NULL         -- ISO 8601
 );
 
+-- v8 personalized match scores: one cached row per (product, user).
+-- Computed at view time by computeMatchScore (pure TS, brief 07), not by
+-- the research pipeline. Written by getMatchScore's cache path.
+CREATE TABLE IF NOT EXISTS match_scores (
+  product_id       INTEGER NOT NULL REFERENCES product(id) ON DELETE CASCADE,
+  user_id          INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  score            INTEGER NOT NULL,
+  breakdown_json   TEXT NOT NULL,        -- serialized MatchBreakdownItem[]
+  methodology      TEXT NOT NULL,
+  profile_snapshot_json TEXT NOT NULL,   -- frozen ProfileSnapshot
+  computed_at      TEXT NOT NULL,        -- ISO 8601
+  PRIMARY KEY (product_id, user_id)
+);
+
+-- v8 per-user personalized recommendations: one cached row per (product, user).
+-- The v8 product document stores neutral (default) recommendations; this table
+-- caches the personalized run produced by /api/recommendations/[productId]
+-- (agent 06 with the user's profile). Reuses the atomic-claim pattern.
+CREATE TABLE IF NOT EXISTS user_recs (
+  product_id        INTEGER NOT NULL REFERENCES product(id) ON DELETE CASCADE,
+  user_id           INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  recommendations_json TEXT NOT NULL,   -- serialized Recommendation[]
+  status            TEXT NOT NULL,      -- 'pending' | 'done' | 'error'
+  error             TEXT,
+  computed_at       TEXT NOT NULL,      -- ISO 8601
+  PRIMARY KEY (product_id, user_id)
+);
+
 -- Lookup jobs: the "create a record when LLM finishes" vehicle
 CREATE TABLE IF NOT EXISTS lookups (
   id INTEGER PRIMARY KEY AUTOINCREMENT,

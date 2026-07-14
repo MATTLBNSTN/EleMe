@@ -28,6 +28,8 @@ export function migrate(db: Database.Database): void {
   migrateProfilesColumns(db);
   migrateProductColumns(db);
   migrateProductDocumentsTable(db);
+  migrateMatchScoresTable(db);
+  migrateUserRecsTable(db);
 }
 
 /**
@@ -36,6 +38,24 @@ export function migrate(db: Database.Database): void {
  * column additions to pre-existing dev DBs. Currently a no-op.
  */
 function migrateProductDocumentsTable(db: Database.Database): void {
+  void db; // reserved for future ALTER additions
+}
+
+/**
+ * v8 personalized match scores table. Fresh databases already get it from
+ * schema.sql (CREATE uses IF NOT EXISTS); this ALTER-based pass is reserved
+ * for future column additions to pre-existing dev DBs. Currently a no-op.
+ */
+function migrateMatchScoresTable(db: Database.Database): void {
+  void db; // reserved for future ALTER additions
+}
+
+/**
+ * v8 per-user personalized recommendations table. Same idempotent pattern as
+ * the other v8 tables — fresh DBs get it from schema.sql; this stub is
+ * reserved for future ALTERs. Currently a no-op.
+ */
+function migrateUserRecsTable(db: Database.Database): void {
   void db; // reserved for future ALTER additions
 }
 
