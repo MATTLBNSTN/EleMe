@@ -30,6 +30,7 @@ export function migrate(db: Database.Database): void {
   migrateProductDocumentsTable(db);
   migrateMatchScoresTable(db);
   migrateUserRecsTable(db);
+  migrateLookupsColumns(db);
 }
 
 /**
@@ -101,5 +102,22 @@ function migrateProductColumns(db: Database.Database): void {
   );
   if (!cols.has("image_url")) {
     db.exec("ALTER TABLE product ADD COLUMN image_url TEXT");
+  }
+}
+
+/**
+ * Add `raw_error` to a pre-existing `lookups` table (fresh databases already
+ * get it from schema.sql). Holds the un-sanitized exception (message + stack)
+ * so the real failure cause survives even when `error` holds the friendly
+ * user-facing string. Same ALTER pattern as the profiles/product migrations.
+ */
+function migrateLookupsColumns(db: Database.Database): void {
+  const cols = new Set(
+    (
+      db.prepare("PRAGMA table_info(lookups)").all() as { name: string }[]
+    ).map((c) => c.name),
+  );
+  if (!cols.has("raw_error")) {
+    db.exec("ALTER TABLE lookups ADD COLUMN raw_error TEXT");
   }
 }

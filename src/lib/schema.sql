@@ -183,6 +183,7 @@ CREATE TABLE IF NOT EXISTS lookups (
   status TEXT,
   product_id INTEGER REFERENCES product(id),
   error TEXT,
+  raw_error TEXT,
   created_at TEXT NOT NULL,
   finished_at TEXT
 );
@@ -243,3 +244,23 @@ CREATE TABLE IF NOT EXISTS agent_resources (
 
 CREATE INDEX IF NOT EXISTS idx_agent_resources_run ON agent_resources(run_id);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_agent_resources_run_url ON agent_resources(run_id, url);
+
+-- LLM I/O capture for agent observability: one row per chatWithRetry call.
+-- request_excerpt/response_excerpt are truncated to ~2KB (see logLlmCall).
+-- Pre-run coercion (e.g. null inciList -> []) happens AFTER this is written,
+-- so the excerpt reflects the model's true raw output.
+CREATE TABLE IF NOT EXISTS llm_calls (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  run_id INTEGER REFERENCES agent_runs(id) ON DELETE CASCADE,
+  lookup_id INTEGER REFERENCES lookups(id) ON DELETE CASCADE,
+  role TEXT,
+  attempt INTEGER,
+  status TEXT,
+  request_excerpt TEXT,
+  response_excerpt TEXT,
+  latency_ms INTEGER,
+  created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_llm_calls_run ON llm_calls(run_id);
+CREATE INDEX IF NOT EXISTS idx_llm_calls_lookup ON llm_calls(lookup_id);
