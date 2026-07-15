@@ -4,6 +4,7 @@ import { getDb } from "@/lib/db";
 import { getLookup } from "@/lib/products";
 import type { IdentifierType } from "@/lib/products";
 import { runV8Pipeline, type ProgressCb } from "@/lib/agent/v8Pipeline";
+import { withRun } from "@/lib/agent/runContext";
 import {
   createAgentRun,
   addAgentLog,
@@ -135,12 +136,14 @@ export async function GET(
           }
         };
 
-        const result = await runV8Pipeline({
-          identifier: lookup.identifier,
-          type: lookup.identifier_type as IdentifierType,
-          lookupId,
-          onProgress,
-        });
+        const result = await withRun(runId, lookupId, () =>
+          runV8Pipeline({
+            identifier: lookup.identifier,
+            type: lookup.identifier_type as IdentifierType,
+            lookupId,
+            onProgress,
+          }),
+        );
 
         finalizeAgentRun(runId, result.productId, result.narrative);
         return Response.json({ status: "done", productId: result.productId });
