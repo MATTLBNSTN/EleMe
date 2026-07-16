@@ -23,6 +23,11 @@ export interface ChatOptions {
   temperature?: number;
   /** When set, chat() sends response_format: json_schema (structured outputs). */
   responseSchema?: ResponseSchemaSpec;
+  /** Per-attempt timeout in ms. A stalled request is aborted and surfaces as
+   *  a retryable error in chatWithRetry (which retries on any throw). Default
+   *  120s — the slowest observed successful call was ~118s (ingredients agent),
+   *  so this gives headroom without false-failing slow-but-valid responses. */
+  timeoutMs?: number;
 }
 
 interface OpenRouterMessage {
@@ -66,31 +71,55 @@ export function buildChatBody(opts: ChatOptions): Record<string, unknown> {
 /**
  * Call the configured OpenRouter model. Returns the assistant message content.
  * Falls back to `reasoning` for reasoning models that leave `content` null.
- * Throws on non-2xx or missing key.
+ * Throws on non-2xx, missing key, or a per-attempt timeout (see timeoutMs).
+ *
+ * The timeout is critical: without it, a stalled OpenRouter request (the
+ * fetch neither resolves nor rejects) hangs the agent forever — chatWithRetry
+ * only catches *thrown* errors, so a stalled fetch never enters its retry
+ * loop. A timeout turns a stall into a thrown AbortError, which chatWithRetry
+ * retries like any other error. See execplans/agent-observability.md and the
+ * lookup-17 incident (ingredients agent stall, no llm_calls row, no end
+ * boundary log) for the failure mode this prevents.
  */
 export async function chat(opts: ChatOptions): Promise<string> {
   const body = buildChatBody(opts);
+  const timeoutMs = opts.timeoutMs ?? 120_000;
 
-  const res = await fetch(`${BASE_URL}/chat/completions`, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${process.env.OPENROUTER_API_KEY}`,
-      "Content-Type": "application/json",
-      "HTTP-Referer": "http://localhost:3000",
-      "X-Title": "ElementMe",
-    },
-    body: JSON.stringify(body),
-  });
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    const res = await fetch(`${BASE_URL}/chat/completions`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${process.env.OPENROUTER_API_KEY}`,
+        "Content-Type": "application/json",
+        "HTTP-Referer": "http://localhost:3000",
+        "X-Title": "ElementMe",
+      },
+      body: JSON.stringify(body),
+      signal: controller.signal,
+    });
 
-  if (!res.ok) {
-    const text = await res.text();
-    throw new Error(`OpenRouter ${res.status}: ${text.slice(0, 300)}`);
+    if (!res.ok) {
+      const text = await res.text();
+      throw new Error(`OpenRouter ${res.status}: ${text.slice(0, 300)}`);
+    }
+    const data = (await res.json()) as {
+      choices?: Array<{ message?: OpenRouterMessage }>;
+    };
+    const msg = data.choices?.[0]?.message;
+    const content = msg?.content ?? msg?.reasoning ?? msg?.reasoning_details?.[0]?.text ?? null;
+    if (!content) throw new Error("OpenRouter returned no message content");
+    return content;
+  } catch (e) {
+    // An abort (timeout) surfaces as a DOMException with name "AbortError"
+    // from the fetch or the subsequent res.json(). Rewrap into a clear,
+    // diagnosable message so lookups.raw_error and llm_calls explain it.
+    if (e instanceof Error && (e.name === "AbortError" || controller.signal.aborted)) {
+      throw new Error(`OpenRouter request timed out after ${timeoutMs}ms`);
+    }
+    throw e;
+  } finally {
+    clearTimeout(timer);
   }
-  const data = (await res.json()) as {
-    choices?: Array<{ message?: OpenRouterMessage }>;
-  };
-  const msg = data.choices?.[0]?.message;
-  const content = msg?.content ?? msg?.reasoning ?? msg?.reasoning_details?.[0]?.text ?? null;
-  if (!content) throw new Error("OpenRouter returned no message content");
-  return content;
 }
