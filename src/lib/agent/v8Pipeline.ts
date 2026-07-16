@@ -16,6 +16,16 @@ import { braveSearch, fetchPageText, type BraveResult, type FetchedPage } from "
 import { chatWithRetry, parseLlmJson } from "@/lib/agent/llm";
 import { withRole } from "@/lib/agent/runContext";
 import { SHARED_SYSTEM_PROMPT, BRIEF_INGREDIENTS, BRIEF_SOCIAL, BRIEF_BENEFIT, BRIEF_PRICING, BRIEF_RECOMMENDATIONS } from "@/lib/agent/v8-prompts";
+import {
+  toStrictJsonSchema,
+  BootstrapResultSchema,
+  IngredientsResponseSchema,
+  PricingBlockSchema,
+  SocialIntelligenceSchema,
+  BenefitProfileSchema,
+  RecommendationsResponseSchema,
+} from "@/lib/agent/schemas";
+import type { ZodTypeAny } from "zod";
 import type { Resource } from "@/lib/agent/schema";
 import type { IdentifierType } from "@/lib/products";
 import type {
@@ -140,16 +150,22 @@ interface AgentSliceOpts {
   round: number;
   /** Seeded search queries; if omitted, the slice does no research phase. */
   seedQueries?: string[];
+  /** Zod schema validating this slice's LLM output. */
+  schema: ZodTypeAny;
+  /** Name for the response_format json_schema. */
+  schemaName: string;
 }
 
 /**
  * The reusable agent unit: a short targeted research phase (Brave search +
  * page fetch, reported via onProgress) followed by one synthesis LLM call
  * with the shared system prompt + the domain brief + the structured input.
- * Returns the parsed JSON slice, typed at the call site.
+ * Validates the response against `schema` (structured outputs), falling back
+ * to parseLlmJson on validation failure so coerce* can still rescue malformed
+ * responses. Returns the parsed JSON slice, typed at the call site.
  */
 export async function runAgentSlice<T>(opts: AgentSliceOpts): Promise<T> {
-  const { role, brief, input, onProgress, round, seedQueries } = opts;
+  const { role, brief, input, onProgress, round, seedQueries, schema, schemaName } = opts;
 
   const fetched: FetchedPage[] = [];
   if (seedQueries && seedQueries.length > 0) {
@@ -201,10 +217,20 @@ export async function runAgentSlice<T>(opts: AgentSliceOpts): Promise<T> {
       user: userMessage,
       json: true,
       temperature: 0.2,
+      responseSchema: toStrictJsonSchema(schema, schemaName),
     }),
   );
 
-  return parseLlmJson<T>(content);
+  // Structured parse with regex fallback. safeParse failure falls through to
+  // the raw parsed value so the coerce* safety nets can normalise it.
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(content);
+  } catch {
+    parsed = parseLlmJson(content); // throws if no JSON at all → propagates
+  }
+  const result = schema.safeParse(parsed);
+  return (result.success ? result.data : parsed) as T;
 }
 
 // ──────────────────────── bootstrap ────────────────────────
@@ -267,10 +293,19 @@ export async function bootstrapProduct(opts: {
       user: userMessage,
       json: true,
       temperature: 0.1,
+      responseSchema: toStrictJsonSchema(BootstrapResultSchema, "bootstrap"),
     }),
   );
 
-  const parsed = parseLlmJson<BootstrapResult>(content);
+  // Structured parse with regex fallback (same pattern as runAgentSlice).
+  let parsedRaw: unknown;
+  try {
+    parsedRaw = JSON.parse(content);
+  } catch {
+    parsedRaw = parseLlmJson(content);
+  }
+  const validated = BootstrapResultSchema.safeParse(parsedRaw);
+  const parsed: BootstrapResult = (validated.success ? validated.data : parsedRaw) as BootstrapResult;
   // Defensive coercion — the bootstrap LLM can return null/missing for any
   // field, and the pipeline reads .length on several of them. Normalise to
   // safe defaults so a malformed response can't crash the run downstream.
@@ -304,14 +339,17 @@ export async function runIngredientsAgent(
     `${b.brand} ${b.name} ingredients INCI`,
     ...b.inciList.slice(0, 3).map((i) => `${i.inciName} clinical study skin`),
   ];
-  return runAgentSlice<Ingredient[]>({
+  const res = await runAgentSlice<{ items: unknown[] }>({
     role: "ingredients",
     brief: BRIEF_INGREDIENTS,
     input,
     onProgress,
     round: 1,
     seedQueries: queries,
+    schema: IngredientsResponseSchema,
+    schemaName: "ingredients",
   });
+  return res.items as Ingredient[];
 }
 
 /** Agent 05 — Pricing → PricingBlock. */
@@ -331,6 +369,8 @@ export async function runPricingAgent(
     onProgress,
     round: 2,
     seedQueries: queries,
+    schema: PricingBlockSchema,
+    schemaName: "pricing",
   });
 }
 
@@ -357,6 +397,8 @@ export async function runSocialAgent(
     onProgress,
     round: 3,
     seedQueries: queries,
+    schema: SocialIntelligenceSchema,
+    schemaName: "social",
   });
 }
 
@@ -386,6 +428,8 @@ export async function runBenefitAgent(
     onProgress,
     round: 4,
     seedQueries: queries,
+    schema: BenefitProfileSchema,
+    schemaName: "benefit",
   });
 }
 
@@ -414,14 +458,17 @@ export async function runRecommendationsAgent(
     `${b.brand} ${b.name} alternative dupe similar serum`,
     `best ${b.category || "skincare"} budget alternative ${b.size}`,
   ];
-  return runAgentSlice<Recommendation[]>({
+  const res = await runAgentSlice<{ items: unknown[] }>({
     role: "recommendations",
     brief: BRIEF_RECOMMENDATIONS,
     input,
     onProgress,
     round: 6, // runs in the final phase (after personas)
     seedQueries: queries,
+    schema: RecommendationsResponseSchema,
+    schemaName: "recommendations",
   });
+  return res.items as Recommendation[];
 }
 
 // ──────────────────────── orchestrator ────────────────────────
