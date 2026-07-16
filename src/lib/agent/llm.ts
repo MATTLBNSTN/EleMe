@@ -3,6 +3,8 @@
 // delays of 500ms, 1s, 2s, 4s (4 retries = 5 total attempts).
 
 import { chat } from "@/lib/openrouter";
+import { getRunContext } from "@/lib/agent/runContext";
+import { logLlmCall } from "@/lib/agent/db";
 
 interface ChatOpts {
   system: string;
@@ -13,13 +15,45 @@ interface ChatOpts {
 
 export async function chatWithRetry(opts: ChatOpts, retries = 4): Promise<string> {
   let delay = 500;
+  const t0 = Date.now();
   for (let attempt = 0; attempt <= retries; attempt++) {
+    const ctx = getRunContext();
+    const requestExcerpt = `${opts.system}\n---\n${opts.user}`;
     try {
-      return await chat(opts);
+      const content = await chat(opts);
+      // Log the model's RAW output (before any downstream coercion such as
+      // null inciList -> []). This is the whole point of llm_calls: seeing
+      // exactly what the model returned when something later misbehaves.
+      logLlmCall({
+        runId: ctx?.runId,
+        lookupId: ctx?.lookupId,
+        role: ctx?.role,
+        attempt,
+        status: "ok",
+        requestExcerpt,
+        responseExcerpt: content,
+        latencyMs: Date.now() - t0,
+      });
+      return content;
     } catch (e) {
-      if (attempt === retries) throw e;
+      const errMsg = e instanceof Error ? e.message : String(e);
+      if (attempt === retries) {
+        // Final failure: record the error response so failed LLM calls are
+        // visible in the dev route alongside successful ones, then rethrow.
+        logLlmCall({
+          runId: ctx?.runId,
+          lookupId: ctx?.lookupId,
+          role: ctx?.role,
+          attempt,
+          status: "error",
+          requestExcerpt,
+          responseExcerpt: errMsg,
+          latencyMs: Date.now() - t0,
+        });
+        throw e;
+      }
       console.error(
-        `[agent] LLM attempt ${attempt + 1} failed: ${e instanceof Error ? e.message : e}; retrying in ${delay}ms`,
+        `[agent] LLM attempt ${attempt + 1} failed: ${errMsg}; retrying in ${delay}ms`,
       );
       await new Promise((resolve) => setTimeout(resolve, delay));
       delay *= 2;

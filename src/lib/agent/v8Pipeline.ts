@@ -14,6 +14,7 @@
 
 import { braveSearch, fetchPageText, type BraveResult, type FetchedPage } from "@/lib/brave";
 import { chatWithRetry, parseLlmJson } from "@/lib/agent/llm";
+import { withRole } from "@/lib/agent/runContext";
 import { SHARED_SYSTEM_PROMPT, BRIEF_INGREDIENTS, BRIEF_SOCIAL, BRIEF_BENEFIT, BRIEF_PRICING, BRIEF_RECOMMENDATIONS } from "@/lib/agent/v8-prompts";
 import type { Resource } from "@/lib/agent/schema";
 import type { IdentifierType } from "@/lib/products";
@@ -194,12 +195,14 @@ export async function runAgentSlice<T>(opts: AgentSliceOpts): Promise<T> {
     `Today: ${today()}\n\n## RESEARCH CONTEXT\n${contextBlock}\n\n` +
     `Return ONLY the JSON object/array matching your target interface. No prose, no markdown fences.`;
 
-  const content = await chatWithRetry({
-    system: SHARED_SYSTEM_PROMPT,
-    user: userMessage,
-    json: true,
-    temperature: 0.2,
-  });
+  const content = await withRole(role, () =>
+    chatWithRetry({
+      system: SHARED_SYSTEM_PROMPT,
+      user: userMessage,
+      json: true,
+      temperature: 0.2,
+    }),
+  );
 
   return parseLlmJson<T>(content);
 }
@@ -258,12 +261,14 @@ export async function bootstrapProduct(opts: {
     `If a field is unknown, use null (inciList concentration null when not disclosed). Copy ingredient names verbatim.\n` +
     `Return ONLY the JSON object.`;
 
-  const content = await chatWithRetry({
-    system: SHARED_SYSTEM_PROMPT,
-    user: userMessage,
-    json: true,
-    temperature: 0.1,
-  });
+  const content = await withRole("bootstrap", () =>
+    chatWithRetry({
+      system: SHARED_SYSTEM_PROMPT,
+      user: userMessage,
+      json: true,
+      temperature: 0.1,
+    }),
+  );
 
   const parsed = parseLlmJson<BootstrapResult>(content);
   // Defensive coercion — the bootstrap LLM can return null/missing for any

@@ -194,3 +194,72 @@ export function getAgentRunByLookupId(lookupId: number): AgentRunRow | undefined
     .prepare("SELECT * FROM agent_runs WHERE lookup_id = ? ORDER BY id DESC LIMIT 1")
     .get(lookupId) as AgentRunRow | undefined;
 }
+
+// ──────────────────────── LLM I/O CAPTURE ────────────────────────
+// One row per chatWithRetry call. request_excerpt/response_excerpt are
+// truncated to ~2KB so a 7-call run doesn't bloat the single-file SQLite
+// DB. The excerpt is captured BEFORE any pre-run coercion (null inciList
+// -> [], etc.), so it reflects the model's true raw output — the whole
+// point of the feature (see execplans/agent-observability.md gap #2).
+
+export interface LlmCallRow {
+  id: number;
+  run_id: number;
+  lookup_id: number | null;
+  role: string | null;
+  attempt: number;
+  status: string;
+  request_excerpt: string | null;
+  response_excerpt: string | null;
+  latency_ms: number | null;
+  created_at: string;
+}
+
+/**
+ * Persist one LLM call's request/response excerpts + timing to llm_calls.
+ * No-op when runId is undefined (chatWithRetry called outside a pipeline
+ * run — e.g. from a test). The body is wrapped in try/catch so a logging
+ * failure (DB locked, etc.) can never crash a research run; a failed log
+ * write is preferable to a failed scan. The dev route's llmCalls count
+ * is the canary that logging silently stopped.
+ */
+export function logLlmCall(args: {
+  runId: number | undefined;
+  lookupId: number | undefined;
+  role: string | undefined;
+  attempt: number;
+  status: "ok" | "error";
+  requestExcerpt: string;
+  responseExcerpt: string;
+  latencyMs: number;
+}): void {
+  if (args.runId === undefined) return; // no active run — skip silently
+  try {
+    getDb()
+      .prepare(
+        `INSERT INTO llm_calls
+           (run_id, lookup_id, role, attempt, status, request_excerpt, response_excerpt, latency_ms, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        args.runId,
+        args.lookupId ?? null,
+        args.role ?? "unknown",
+        args.attempt,
+        args.status,
+        args.requestExcerpt.slice(0, 2000),
+        args.responseExcerpt.slice(0, 2000),
+        args.latencyMs,
+        now(),
+      );
+  } catch {
+    // Swallow: logging must never break a research run.
+    // A missing row in the dev route's llmCalls list is the signal.
+  }
+}
+
+export function getLlmCalls(runId: number): LlmCallRow[] {
+  return getDb()
+    .prepare("SELECT * FROM llm_calls WHERE run_id = ? ORDER BY id")
+    .all(runId) as LlmCallRow[];
+}
