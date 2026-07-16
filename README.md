@@ -1,6 +1,6 @@
-# TheLook — Skincare Product Intelligence
+# EleMe — Skincare Product Intelligence
 
-TheLook (brand name **ElementMe**) is a web app that lets you scan any skincare or cosmetics product — by barcode, name, or retailer URL — and get a deep, provenance-bearing intelligence report: ingredient analysis with evidence levels, pricing across retailers, social sentiment, benefit profiles, buyer-archetype personas, and a personalized match score against your clinical skin profile.
+EleMe is a web app that lets you scan any skincare or cosmetics product — by barcode, name, or retailer URL — and get a deep, provenance-bearing intelligence report: ingredient analysis with evidence levels, pricing across retailers, social sentiment, benefit profiles, buyer-archetype personas, and a personalized match score against your clinical skin profile.
 
 Under the hood, a **multi-agent LLM pipeline** (7 agents in a dependency DAG) runs live web research via Brave Search, then synthesizes each domain with a structured-output LLM call validated against Zod schemas. Two deterministic agents (personas + match score) are pure TypeScript.
 
