@@ -52,5 +52,31 @@ assert(isNullable(props.opt), "nullable → includes null (type array or anyOf)"
 // root must not be an array
 assert((spec.schema as Record<string, unknown>).type === "object", "root is an object, not array");
 
+import {
+  BootstrapResultSchema,
+  IngredientsResponseSchema,
+  PricingBlockSchema,
+  SocialIntelligenceSchema,
+  BenefitProfileSchema,
+  RecommendationsResponseSchema,
+} from "../src/lib/agent/schemas";
+
+console.log("\nagent schemas:");
+const agentSchemas: Array<[string, z.ZodTypeAny]> = [
+  ["bootstrap", BootstrapResultSchema],
+  ["ingredients", IngredientsResponseSchema],
+  ["pricing", PricingBlockSchema],
+  ["social", SocialIntelligenceSchema],
+  ["benefit", BenefitProfileSchema],
+  ["recommendations", RecommendationsResponseSchema],
+];
+for (const [name, schema] of agentSchemas) {
+  const s = toStrictJsonSchema(schema, name);
+  const objs = collectObjects(s.schema);
+  assert((s.schema as Record<string, unknown>).type === "object", `${name} root is object`);
+  assert(objs.every((o) => o.additionalProperties === false), `${name}: all objects additionalProperties false`);
+  assert(objs.every((o) => Array.isArray(o.required) && (o.required as string[]).length > 0), `${name}: all objects have required`);
+}
+
 if (failures === 0) { console.log("\nPASS"); process.exit(0); }
 console.error(`\n${failures} failure(s)`); process.exit(1);
