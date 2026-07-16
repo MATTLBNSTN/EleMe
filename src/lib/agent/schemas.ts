@@ -77,18 +77,9 @@ export const IngredientSchema = z.object({
     value: z.number().nullable(),
     unit: z.literal("%"),
   }),
-  chatter: z.object({
-    status: z.enum(["high", "trending", "moderate", "low", "issues"]).nullable(),
-    label: z.string().nullable(),
-    mentionCount: z.number().nullable(),
-  }),
   positives: z.string(),
   negatives: z.string(),
-  category: z.string().nullable(),
-  benefits: z.array(z.string()).nullable(),
   evidenceLevel: z.enum(["verified", "claimed", "mixed"]),
-  glossaryUrl: z.string().nullable(),
-  imageUrl: z.string().nullable(),
   source: SourceSchema,
 });
 export type IngredientLlm = z.infer<typeof IngredientSchema>;

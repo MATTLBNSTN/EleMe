@@ -13,23 +13,27 @@
   "ingredients": [
     { "inciName": "Niacinamide", "concentration": { "value": 5.0, "unit": "%" } }
     // ... the full INCI list with declared concentrations
-  ],
-  "localGlossary": "C:\\design\\lookfantastic-ingredients.md"  // cross-reference for category + benefits + URL
+  ]
 }
 ```
 
 ## Source hierarchy (consult in order)
 
 1. **Clinical studies** — PubMed, Cochrane, Dermatology journals. Search `[ingredient] + "skin" + RCT/clinical/efficacy`.
-2. **Ingredient glossaries** — `lookfantastic-ingredients.md` (local), Paula's Choice ingredient dictionary, FDA/EMA monographs, CosDNA.
+2. **Ingredient glossaries** — Paula's Choice ingredient dictionary, FDA/EMA monographs, CosDNA, INCIDecoder.
 3. **Expert reviews** — board-certified dermatologist content (not influencers).
-4. **Social-listening aggregate** — for `chatter.status` only (mention volume determines the status key).
+
+> **Out of scope — do not produce these fields:** `chatter` (social buzz) is derived
+> downstream from the social-intelligence agent's themes; `category`, `benefits`,
+> `glossaryUrl`, `imageUrl` are filled from a deterministic glossary lookup. You
+> do not have access to social-listening APIs or the local glossary file, so
+> producing them would yield nulls. Emit only the fields in the Output schema below.
 
 ## Field-by-field extraction rules
 
 ### `inciName` / `commonName`
 - `inciName` from the input INCI list.
-- `commonName`: the consumer-facing name (e.g. Niacinamide → "Vitamin B3"). Source: glossary.
+- `commonName`: the consumer-facing name (e.g. Niacinamide → "Vitamin B3").
 
 ### `level` / `levelType`
 Classification of the ingredient's role in this formula:
@@ -43,18 +47,6 @@ Determine from concentration vs published efficacious range. If concentration is
 ### `concentration`
 From the input INCI list. If the brand does not disclose concentration, search for third-party assays (CosDNA, independent lab tests). If unsourced, `{ "value": null, "unit": "%" }` and `source.notes: "concentration not disclosed by brand; no third-party assay found"`.
 
-### `chatter.status` (and `label`)
-Derived from social-listening mention volume for this ingredient over 30 days:
-| mentionCount | status | label |
-|---|---|---|
-| > 10k | high | HIGH CHATTER |
-| 3k–10k + velocity up | trending | TRENDING |
-| 3k–10k stable | moderate | MODERATE |
-| < 3k | low | LOW |
-| controversy cluster present | issues | KNOWN ISSUES |
-
-If you cannot access social-listening data, set `status: null`, `label: null`, `source.notes: "social-listening data unavailable"`.
-
 ### `positives` / `negatives`
 - Each must cite a clinical study or reputable glossary in `source`.
 - `positives`: evidence-backed benefits at this concentration. Include the efficacious dose if known (e.g. "Sebum regulation at 4–5%").
@@ -66,15 +58,11 @@ If you cannot access social-listening data, set `status: null`, `label: null`, `
 - `"claimed"` — only brand/glossary claims exist, no clinical backing.
 - `"mixed"` — some claims verified, others not. Explain in `source.notes`.
 
-### `category` / `benefits` / `glossaryUrl` / `imageUrl`
-Cross-reference `lookfantastic-ingredients.md`. If the ingredient appears in the glossary, populate from that row. If not, leave null.
-
 ### `source`
 The single most authoritative source for this ingredient's efficacy claims. Prefer the clinical study; fall back to glossary.
 
 ## Edge cases
 
-- **Ingredient not in glossary**: leave `category`/`benefits`/`glossaryUrl` null. Do not guess.
 - **Concentration unknown**: set `concentration.value: null`, explain in notes. Still populate `positives`/`negatives` from the ingredient's general efficacy literature.
 - **Retinol/retinal/retinoid**: always flag pregnancy contraindication and photosensitivity in `negatives` regardless of dose.
 - **Known allergens** (fragrance, essential oils): always set `evidenceLevel: "verified"` with an allergy-registry source.
@@ -90,14 +78,9 @@ The single most authoritative source for this ingredient's efficacy claims. Pref
     "level": "L3",
     "levelType": "ACTIVE",
     "concentration": { "value": 5.0, "unit": "%" },
-    "chatter": { "status": "high", "label": "HIGH CHATTER", "mentionCount": 14800 },
     "positives": "Barrier ceramide synthesis; Sebum regulation at 4–5%",
     "negatives": "Flush risk above 10%; May pill under silicones",
-    "category": "Key Ingredient",
-    "benefits": ["Brightening", "Barrier-Supporting", "Pore-Refining"],
     "evidenceLevel": "verified",
-    "glossaryUrl": "/c/health-beauty/face/niacinamide/",
-    "imageUrl": "https://static.thcdn.com/widgets/95-en/19/original-Niacinamide-133219.jpg",
     "source": { "id": "...", "type": "clinical-study", "...": "..." }
   }
   // ... one object per ingredient
