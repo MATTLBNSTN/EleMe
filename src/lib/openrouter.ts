@@ -7,14 +7,22 @@ interface ChatMessage {
   content: string;
 }
 
-interface ChatOptions {
+/** Shape passed to chat() to drive OpenRouter structured outputs. */
+export interface ResponseSchemaSpec {
+  name: string;
+  strict: boolean;
+  schema: Record<string, unknown>;
+}
+
+export interface ChatOptions {
   system: string;
   user: string;
-  /** Hint that the caller wants JSON; we instruct the model in-prompt rather
-   *  than via response_format, because reasoning models (e.g. z-ai/glm-5)
-   *  route response_format JSON output to `reasoning` and leave `content` null. */
+  /** Hint that the caller wants JSON (legacy no-op; response_schema is the
+   *  real mechanism now). Retained to avoid touching unrelated callers. */
   json?: boolean;
   temperature?: number;
+  /** When set, chat() sends response_format: json_schema (structured outputs). */
+  responseSchema?: ResponseSchemaSpec;
 }
 
 interface OpenRouterMessage {
@@ -24,36 +32,49 @@ interface OpenRouterMessage {
 }
 
 /**
- * Call the configured OpenRouter model. Returns the assistant message content.
- * Falls back to `reasoning` for reasoning models that leave `content` null.
- * Throws on non-2xx or missing key.
+ * Build the /chat/completions request body. Pure + testable — reads env vars
+ * for model + key, but does not perform I/O. Throws if the API key is unset.
  */
-export async function chat({
-  system,
-  user,
-  json = false,
-  temperature = 0.2,
-}: ChatOptions): Promise<string> {
+export function buildChatBody(opts: ChatOptions): Record<string, unknown> {
   const apiKey = process.env.OPENROUTER_API_KEY;
   const model = process.env.OPENROUTER_MODEL ?? "z-ai/glm-5";
   if (!apiKey) throw new Error("OPENROUTER_API_KEY is not set in .env.local");
 
   const messages: ChatMessage[] = [
-    { role: "system", content: system },
-    { role: "user", content: user },
+    { role: "system", content: opts.system },
+    { role: "user", content: opts.user },
   ];
 
-  const body: Record<string, unknown> = { model, messages, temperature };
-  // NOTE: we deliberately do NOT set response_format. For reasoning models on
-  // OpenRouter, json_object mode puts the answer in `reasoning` and returns
-  // content=null. The system prompt already demands JSON-only output, and the
-  // caller extracts {...} as a fallback for stray markdown fences.
-  void json;
+  const body: Record<string, unknown> = {
+    model,
+    messages,
+    temperature: opts.temperature ?? 0.2,
+  };
+  if (opts.responseSchema) {
+    body.response_format = {
+      type: "json_schema",
+      json_schema: {
+        name: opts.responseSchema.name,
+        strict: opts.responseSchema.strict,
+        schema: opts.responseSchema.schema,
+      },
+    };
+  }
+  return body;
+}
+
+/**
+ * Call the configured OpenRouter model. Returns the assistant message content.
+ * Falls back to `reasoning` for reasoning models that leave `content` null.
+ * Throws on non-2xx or missing key.
+ */
+export async function chat(opts: ChatOptions): Promise<string> {
+  const body = buildChatBody(opts);
 
   const res = await fetch(`${BASE_URL}/chat/completions`, {
     method: "POST",
     headers: {
-      Authorization: `Bearer ${apiKey}`,
+      Authorization: `Bearer ${process.env.OPENROUTER_API_KEY}`,
       "Content-Type": "application/json",
       "HTTP-Referer": "http://localhost:3000",
       "X-Title": "ElementMe",

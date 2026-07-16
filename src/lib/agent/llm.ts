@@ -2,7 +2,7 @@
 // Ports blockagi/chains/base.py retry_llm(). Retries on any exception with
 // delays of 500ms, 1s, 2s, 4s (4 retries = 5 total attempts).
 
-import { chat } from "@/lib/openrouter";
+import { chat, type ResponseSchemaSpec } from "@/lib/openrouter";
 import { getRunContext } from "@/lib/agent/runContext";
 import { logLlmCall } from "@/lib/agent/db";
 
@@ -11,6 +11,8 @@ interface ChatOpts {
   user: string;
   json?: boolean;
   temperature?: number;
+  /** When set, forwarded to chat() to drive response_format json_schema. */
+  responseSchema?: ResponseSchemaSpec;
 }
 
 export async function chatWithRetry(opts: ChatOpts, retries = 4): Promise<string> {

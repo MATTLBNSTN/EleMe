@@ -2,6 +2,7 @@
 // Run: npx tsx scripts/test-schemas.ts
 import { z } from "zod";
 import { toStrictJsonSchema, STRICT } from "../src/lib/agent/schemas";
+import { buildChatBody } from "../src/lib/openrouter";
 
 let failures = 0;
 function assert(cond: boolean, msg: string) {
@@ -77,6 +78,23 @@ for (const [name, schema] of agentSchemas) {
   assert(objs.every((o) => o.additionalProperties === false), `${name}: all objects additionalProperties false`);
   assert(objs.every((o) => Array.isArray(o.required) && (o.required as string[]).length > 0), `${name}: all objects have required`);
 }
+
+// buildChatBody needs env vars; set placeholders for the pure-function test.
+process.env.OPENROUTER_API_KEY = "test-key";
+process.env.OPENROUTER_MODEL = "test/model";
+
+console.log("\nbuildChatBody:");
+const withSchema = buildChatBody({
+  system: "s", user: "u",
+  responseSchema: { name: "n", strict: true, schema: { type: "object" } },
+});
+const rf = withSchema.response_format as Record<string, unknown>;
+assert(rf?.type === "json_schema", "response_format set when schema provided");
+const js = rf?.json_schema as Record<string, unknown>;
+assert(js?.name === "n" && js?.strict === true, "json_schema name+strict propagated");
+
+const noSchema = buildChatBody({ system: "s", user: "u" });
+assert(noSchema.response_format === undefined, "response_format omitted when no schema");
 
 if (failures === 0) { console.log("\nPASS"); process.exit(0); }
 console.error(`\n${failures} failure(s)`); process.exit(1);
