@@ -38,6 +38,7 @@ export async function braveSearch(
       Accept: "application/json",
       "X-Subscription-Token": key,
     },
+    signal: AbortSignal.timeout(10000),
   });
   if (!res.ok) return [];
   const data = (await res.json()) as {
@@ -57,24 +58,41 @@ export async function braveSearch(
  * plus the page's og:image / twitter:image (the most reliable source of a
  * real product photo — retailer and brand pages always set one). Caps text at
  * ~maxChars to keep the LLM context bounded.
+ *
+ * If a `cache` Map is passed, checks it before fetching and stores the result
+ * after. This lets multiple agents in the same pipeline run share fetched
+ * pages (e.g. bootstrap and pricing both fetch the same retailer page).
+ * A `null` entry in the cache means "already tried, page unavailable" —
+ * avoids re-fetching a page that returned null (404, timeout, etc.).
  */
 export async function fetchPageText(
   url: string,
-  maxChars = 6000,
+  maxChars = 4000,
+  cache?: Map<string, FetchedPage | null>,
 ): Promise<FetchedPage | null> {
+  if (cache) {
+    const cached = cache.get(url);
+    if (cached !== undefined) return cached;
+  }
   try {
     const res = await fetch(url, {
       headers: { "User-Agent": BROWSER_UA, Accept: "text/html,*/*" },
       redirect: "follow",
       signal: AbortSignal.timeout(15000),
     });
-    if (!res.ok) return null;
+    if (!res.ok) {
+      if (cache) cache.set(url, null);
+      return null;
+    }
     const html = await res.text();
     const title = extractTitle(html);
     const text = stripTags(html).slice(0, maxChars);
     const image = resolveUrl(extractImage(html), url);
-    return { url, title, text, image };
+    const page: FetchedPage = { url, title, text, image };
+    if (cache) cache.set(url, page);
+    return page;
   } catch {
+    if (cache) cache.set(url, null);
     return null;
   }
 }

@@ -14,6 +14,24 @@ export interface ResponseSchemaSpec {
   schema: Record<string, unknown>;
 }
 
+/** Reasoning configuration for models that support thinking tokens.
+ *  Sent as the `reasoning` map in the OpenRouter request body. Ignored by
+ *  non-reasoning models. See https://openrouter.ai/docs/api-reference/parameters. */
+export interface ReasoningConfig {
+  /** Effort level — controls how many reasoning tokens the model spends
+   *  before producing its visible output. Higher effort = slower but
+   *  potentially more accurate structured output. */
+  effort?: "low" | "medium" | "high";
+  /** Cap on reasoning tokens. Separate from maxTokens (which caps the
+   *  final completion tokens). When set, the model won't spend more than
+   *  this on its internal reasoning trace. */
+  maxTokens?: number;
+  /** When true, the reasoning trace is excluded from the API response.
+   *  Defaults to false — we keep reasoning in the response so it can be
+   *  logged for debugging via llm_calls. */
+  exclude?: boolean;
+}
+
 export interface ChatOptions {
   system: string;
   user: string;
@@ -28,6 +46,16 @@ export interface ChatOptions {
    *  120s — the slowest observed successful call was ~118s (ingredients agent),
    *  so this gives headroom without false-failing slow-but-valid responses. */
   timeoutMs?: number;
+  /** Cap on completion (output) tokens. Prevents the model from over-generating
+   *  beyond what the schema needs. When reasoning is enabled, this is separate
+   *  from the reasoning token budget (reasoning.max_tokens). */
+  maxTokens?: number;
+  /** Reasoning configuration for reasoning-capable models. When set, the
+   *  `reasoning` map is included in the request body. This lets per-agent
+   *  callers control effort/budget — e.g. low effort for the simple pricing
+   *  agent, medium for the complex ingredients agent. Ignored by
+   *  non-reasoning models. */
+  reasoning?: ReasoningConfig;
 }
 
 interface OpenRouterMessage {
@@ -83,6 +111,15 @@ export function buildChatBody(opts: ChatOptions): Record<string, unknown> {
     messages,
     temperature: opts.temperature ?? 0.2,
   };
+  if (opts.maxTokens) body.max_tokens = opts.maxTokens;
+  if (opts.reasoning) {
+    const r: Record<string, unknown> = {};
+    if (opts.reasoning.effort) r.effort = opts.reasoning.effort;
+    if (opts.reasoning.maxTokens) r.max_tokens = opts.reasoning.maxTokens;
+    if (opts.reasoning.exclude !== undefined) r.exclude = opts.reasoning.exclude;
+    // Only add the reasoning map if at least one field is set.
+    if (Object.keys(r).length > 0) body.reasoning = r;
+  }
   if (opts.responseSchema && modelSupportsStructuredOutputs()) {
     body.response_format = {
       type: "json_schema",
@@ -108,7 +145,17 @@ export function buildChatBody(opts: ChatOptions): Record<string, unknown> {
 
 /**
  * Call the configured OpenRouter model. Returns the assistant message content.
- * Falls back to `reasoning` for reasoning models that leave `content` null.
+ *
+ * When structured outputs (response_format: json_schema) are active, returns
+ * `msg.content` directly. If the model returns `content: null` despite the
+ * schema (a transient reasoning-model failure), throws so chatWithRetry can
+ * retry — the `reasoning` field is NOT a valid structured output.
+ *
+ * When structured outputs are NOT active (no schema, or reasoning model with
+ * SO disabled), falls back to `reasoning` for models that leave `content`
+ * null — the JSON is embedded in the reasoning text and extracted by
+ * parseLlmJson downstream.
+ *
  * Throws on non-2xx, missing key, or a per-attempt timeout (see timeoutMs).
  *
  * The timeout is critical: without it, a stalled OpenRouter request (the
@@ -146,9 +193,26 @@ export async function chat(opts: ChatOptions): Promise<string> {
       choices?: Array<{ message?: OpenRouterMessage }>;
     };
     const msg = data.choices?.[0]?.message;
-    const content = msg?.content ?? msg?.reasoning ?? msg?.reasoning_details?.[0]?.text ?? null;
-    if (!content) throw new Error("OpenRouter returned no message content");
-    return content;
+    const content = msg?.content ?? null;
+    // Content is present — return it directly.
+    if (content) return content;
+    // Content is null. When structured outputs (response_format: json_schema)
+    // were sent, a null content means the model produced reasoning but not the
+    // expected JSON — this is a failure that chatWithRetry should retry.
+    // This happens transiently with reasoning-capable models (e.g.
+    // deepseek/deepseek-v4-flash occasionally returns content:null on the
+    // first attempt but succeeds on retry).
+    if (opts.responseSchema && modelSupportsStructuredOutputs()) {
+      throw new Error(
+        "OpenRouter returned null content despite structured outputs — model produced reasoning but no JSON (retryable)",
+      );
+    }
+    // No structured outputs expected (or reasoning model with SO disabled) —
+    // fall back to the reasoning field, which is where reasoning models put
+    // their output when content is null.
+    const reasoning = msg?.reasoning ?? msg?.reasoning_details?.[0]?.text ?? null;
+    if (!reasoning) throw new Error("OpenRouter returned no message content");
+    return reasoning;
   } catch (e) {
     // An abort (timeout) surfaces as a DOMException with name "AbortError"
     // from the fetch or the subsequent res.json(). Rewrap into a clear,

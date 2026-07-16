@@ -27,7 +27,10 @@ export interface GlossaryEntry {
   imageUrl: string;
 }
 
-/** Common-name → canonical glossary-name aliases (lowercased on both sides). */
+/** Common-name → canonical glossary-name aliases (lowercased on both sides).
+ *  Covers INCI→consumer-name mappings so a lookup on the scientific INCI name
+ *  (e.g. "Tocopherol") resolves to the glossary's consumer-facing entry
+ *  ("Vitamin E"). */
 const ALIASES: Record<string, string> = {
   "vitamin b3": "niacinamide",
   "vitamin c": "vitamin c", // already canonical, listed for clarity
@@ -35,6 +38,14 @@ const ALIASES: Record<string, string> = {
   "hyaluronic acid": "hyaluronic acid",
   "centella": "centella asiatica",
   "cica": "centella asiatica",
+  // INCI → consumer glossary name
+  "tocopherol": "vitamin e",
+  "sodium hyaluronate": "hyaluronic acid",
+  "retinyl palmitate": "retinol",
+  "retinol": "retinol",
+  "ascorbic acid": "vitamin c",
+  "panthenol": "provitamin b5",
+  "niacinamide": "niacinamide",
 };
 
 let warnedMissing = false;
@@ -75,13 +86,22 @@ const glossary = buildGlossary();
 
 /**
  * Look up an ingredient by INCI name (case-insensitive). Returns null if the
- * ingredient isn't in the glossary or the glossary file is missing. Tries
- * common-name aliases (e.g. "Vitamin B3" → "Niacinamide") before giving up.
+ * ingredient isn't in the glossary or the glossary file is missing. Tries, in
+ * order: exact key match → common-name alias (e.g. "Tocopherol" → "Vitamin E")
+ * → substring match (any glossary key contained in the input name, e.g.
+ * "Hydrolyzed Hyaluronic Acid" matches "Hyaluronic Acid"). The substring pass
+ * is O(n_keys) — fine for a ~17-entry glossary.
  */
 export function lookupGlossary(inciName: string): GlossaryEntry | null {
   if (!inciName) return null;
   const key = inciName.toLowerCase();
-  return glossary.get(key)
-    ?? glossary.get(ALIASES[key] ?? "")
-    ?? null;
+  // 1. Exact + 2. alias
+  const exact = glossary.get(key) ?? glossary.get(ALIASES[key] ?? "");
+  if (exact) return exact;
+  // 3. Substring: any glossary key contained in the ingredient name. Handles
+  //    INCI variants like "Hydrolyzed Hyaluronic Acid" → "Hyaluronic Acid".
+  for (const [glossKey, entry] of glossary) {
+    if (key.includes(glossKey)) return entry;
+  }
+  return null;
 }

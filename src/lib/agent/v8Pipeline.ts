@@ -14,7 +14,10 @@
 
 import { braveSearch, fetchPageText, type BraveResult, type FetchedPage } from "@/lib/brave";
 import { chatWithRetry, parseLlmJson } from "@/lib/agent/llm";
+import type { ReasoningConfig } from "@/lib/openrouter";
 import { withRole } from "@/lib/agent/runContext";
+import { lookupGlossary } from "@/lib/agent/glossary";
+import { deriveChatter } from "@/lib/agent/ingredientChatter";
 import { SHARED_SYSTEM_PROMPT, BRIEF_INGREDIENTS, BRIEF_SOCIAL, BRIEF_BENEFIT, BRIEF_PRICING, BRIEF_RECOMMENDATIONS } from "@/lib/agent/v8-prompts";
 import {
   toStrictJsonSchema,
@@ -79,7 +82,7 @@ export function slugifyReport(
 /** Pick the most authoritative fetched pages to feed the model. */
 function pickContextPages(
   fetched: FetchedPage[],
-  max = 6,
+  max = 4,
 ): FetchedPage[] {
   const seen = new Set<string>();
   const deduped = fetched.filter((p) => {
@@ -154,6 +157,19 @@ interface AgentSliceOpts {
   schema: ZodTypeAny;
   /** Name for the response_format json_schema. */
   schemaName: string;
+  /** Shared page cache across agents in the same pipeline run. Eliminates
+   *  redundant re-fetches when multiple agents hit the same URL (e.g. bootstrap
+   *  and pricing both fetch the same retailer page). */
+  pageCache?: Map<string, FetchedPage | null>;
+  /** Cap on completion tokens for this agent's LLM call. */
+  maxTokens?: number;
+  /** Reasoning configuration forwarded to chatWithRetry. Ignored by
+   *  non-reasoning models. Controls effort/budget for the LLM's internal
+   *  reasoning trace. */
+  reasoning?: ReasoningConfig;
+  /** Per-attempt timeout in ms. Overrides chatWithRetry's default (120s).
+   *  Set tighter for fast agents (pricing: 60s) to fail-fast on stalls. */
+  timeoutMs?: number;
 }
 
 /**
@@ -165,15 +181,15 @@ interface AgentSliceOpts {
  * responses. Returns the parsed JSON slice, typed at the call site.
  */
 export async function runAgentSlice<T>(opts: AgentSliceOpts): Promise<T> {
-  const { role, brief, input, onProgress, round, seedQueries, schema, schemaName } = opts;
+  const { role, brief, input, onProgress, round, seedQueries, schema, schemaName, pageCache, maxTokens, reasoning, timeoutMs } = opts;
 
   const fetched: FetchedPage[] = [];
   if (seedQueries && seedQueries.length > 0) {
-    const allResults: BraveResult[] = [];
-    for (const q of seedQueries.slice(0, 4)) {
-      const r = await braveSearch(q, 5);
-      allResults.push(...r);
-    }
+    // Parallelize the Brave searches (was sequential for...of await).
+    const searchResults = await Promise.all(
+      seedQueries.slice(0, 4).map((q) => braveSearch(q, 5)),
+    );
+    const allResults = searchResults.flat();
     // Dedup by URL, fetch top pages.
     const seen = new Set<string>();
     const top: BraveResult[] = [];
@@ -190,7 +206,7 @@ export async function runAgentSlice<T>(opts: AgentSliceOpts): Promise<T> {
         resource: { url: r.url, description: r.title, visited: false, content: null },
       });
     }
-    const pages = await Promise.all(top.map((r) => fetchPageText(r.url)));
+    const pages = await Promise.all(top.map((r) => fetchPageText(r.url, 4000, pageCache)));
     for (const page of pages) {
       if (page) {
         fetched.push(page);
@@ -218,6 +234,9 @@ export async function runAgentSlice<T>(opts: AgentSliceOpts): Promise<T> {
       json: true,
       temperature: 0.2,
       responseSchema: toStrictJsonSchema(schema, schemaName),
+      maxTokens,
+      reasoning,
+      timeoutMs,
     }),
   );
 
@@ -245,15 +264,16 @@ export async function bootstrapProduct(opts: {
   identifier: string;
   type: IdentifierType;
   onProgress?: ProgressCb;
+  pageCache?: Map<string, FetchedPage | null>;
 }): Promise<BootstrapResult> {
-  const { identifier, type, onProgress } = opts;
+  const { identifier, type, onProgress, pageCache } = opts;
   const round = 0; // bootstrap is phase 0
   onProgress?.({ step: "bootstrap", round, log: `Resolving ${type}: ${identifier}` });
 
   const seeded: FetchedPage[] = [];
   let query = identifier;
   if (type === "url") {
-    const page = await fetchPageText(identifier);
+    const page = await fetchPageText(identifier, 4000, pageCache);
     if (page) {
       seeded.push(page);
       if (page.title) query = `${page.title} skincare ingredients`;
@@ -264,7 +284,7 @@ export async function bootstrapProduct(opts: {
     ? await braveSearch(identifier, 8)
     : await braveSearch(query, 8);
 
-  const fetchedRaw = await Promise.all(results.slice(0, 6).map((r) => fetchPageText(r.url)));
+  const fetchedRaw = await Promise.all(results.slice(0, 6).map((r) => fetchPageText(r.url, 4000, pageCache)));
   const fetched = [...seeded, ...fetchedRaw.filter((p): p is FetchedPage => p !== null)];
   for (const f of fetched) onProgress?.({ step: "bootstrap", round, visitedUrl: f.url });
 
@@ -294,6 +314,13 @@ export async function bootstrapProduct(opts: {
       json: true,
       temperature: 0.1,
       responseSchema: toStrictJsonSchema(BootstrapResultSchema, "bootstrap"),
+      maxTokens: 2000,
+      // reasoning: omitted — deepseek/deepseek-v4-flash natively produces
+    // reasoning tokens without the explicit parameter. Setting effort:"low"
+    // causes stalls on large schemas (32-ingredient ingredients agent:
+    // 4×120s timeouts). The parameter is retained on AgentSliceOpts for
+    // future models where explicit reasoning control is needed.
+      timeoutMs: 90_000,
     }),
   );
 
@@ -327,6 +354,7 @@ export async function bootstrapProduct(opts: {
 export async function runIngredientsAgent(
   b: BootstrapResult,
   onProgress?: ProgressCb,
+  pageCache?: Map<string, FetchedPage | null>,
 ): Promise<Ingredient[]> {
   const input = {
     product: { name: b.name, brand: b.brand, sku: b.sku },
@@ -348,6 +376,14 @@ export async function runIngredientsAgent(
     seedQueries: queries,
     schema: IngredientsResponseSchema,
     schemaName: "ingredients",
+    pageCache,
+    maxTokens: 8000,
+    // reasoning: omitted — deepseek/deepseek-v4-flash natively produces
+    // reasoning tokens without the explicit parameter. Setting effort:"low"
+    // causes stalls on large schemas (32-ingredient ingredients agent:
+    // 4×120s timeouts). The parameter is retained on AgentSliceOpts for
+    // future models where explicit reasoning control is needed.
+    timeoutMs: 120_000,
   });
   return res.items as Ingredient[];
 }
@@ -356,6 +392,7 @@ export async function runIngredientsAgent(
 export async function runPricingAgent(
   b: BootstrapResult,
   onProgress?: ProgressCb,
+  pageCache?: Map<string, FetchedPage | null>,
 ): Promise<PricingBlock> {
   const input = { product: { name: b.name, brand: b.brand, sku: b.sku, size: b.size } };
   const queries = [
@@ -371,6 +408,14 @@ export async function runPricingAgent(
     seedQueries: queries,
     schema: PricingBlockSchema,
     schemaName: "pricing",
+    pageCache,
+    maxTokens: 2000,
+    // reasoning: omitted — deepseek/deepseek-v4-flash natively produces
+    // reasoning tokens without the explicit parameter. Setting effort:"low"
+    // causes stalls on large schemas (32-ingredient ingredients agent:
+    // 4×120s timeouts). The parameter is retained on AgentSliceOpts for
+    // future models where explicit reasoning control is needed.
+    timeoutMs: 60_000,
   });
 }
 
@@ -379,6 +424,7 @@ export async function runSocialAgent(
   b: BootstrapResult,
   ingredients: Ingredient[],
   onProgress?: ProgressCb,
+  pageCache?: Map<string, FetchedPage | null>,
 ): Promise<SocialIntelligence> {
   const seedNames = ingredients.slice(0, 4).map((i) => i.inciName);
   const input = {
@@ -399,6 +445,14 @@ export async function runSocialAgent(
     seedQueries: queries,
     schema: SocialIntelligenceSchema,
     schemaName: "social",
+    pageCache,
+    maxTokens: 4000,
+    // reasoning: omitted — deepseek/deepseek-v4-flash natively produces
+    // reasoning tokens without the explicit parameter. Setting effort:"low"
+    // causes stalls on large schemas (32-ingredient ingredients agent:
+    // 4×120s timeouts). The parameter is retained on AgentSliceOpts for
+    // future models where explicit reasoning control is needed.
+    timeoutMs: 90_000,
   });
 }
 
@@ -407,6 +461,7 @@ export async function runBenefitAgent(
   b: BootstrapResult,
   ingredients: Ingredient[],
   onProgress?: ProgressCb,
+  pageCache?: Map<string, FetchedPage | null>,
 ): Promise<BenefitProfile> {
   const input = {
     product: { name: b.name, brand: b.brand, sku: b.sku },
@@ -430,6 +485,14 @@ export async function runBenefitAgent(
     seedQueries: queries,
     schema: BenefitProfileSchema,
     schemaName: "benefit",
+    pageCache,
+    maxTokens: 3000,
+    // reasoning: omitted — deepseek/deepseek-v4-flash natively produces
+    // reasoning tokens without the explicit parameter. Setting effort:"low"
+    // causes stalls on large schemas (32-ingredient ingredients agent:
+    // 4×120s timeouts). The parameter is retained on AgentSliceOpts for
+    // future models where explicit reasoning control is needed.
+    timeoutMs: 90_000,
   });
 }
 
@@ -440,6 +503,7 @@ export async function runRecommendationsAgent(
   pricing: PricingBlock,
   profile: ProfileSnapshot,
   onProgress?: ProgressCb,
+  pageCache?: Map<string, FetchedPage | null>,
 ): Promise<Recommendation[]> {
   const input = {
     product: {
@@ -467,6 +531,14 @@ export async function runRecommendationsAgent(
     seedQueries: queries,
     schema: RecommendationsResponseSchema,
     schemaName: "recommendations",
+    pageCache,
+    maxTokens: 5000,
+    // reasoning: omitted — deepseek/deepseek-v4-flash natively produces
+    // reasoning tokens without the explicit parameter. Setting effort:"low"
+    // causes stalls on large schemas (32-ingredient ingredients agent:
+    // 4×120s timeouts). The parameter is retained on AgentSliceOpts for
+    // future models where explicit reasoning control is needed.
+    timeoutMs: 90_000,
   });
   return res.items as Recommendation[];
 }
@@ -509,10 +581,13 @@ export async function runV8Pipeline(opts: {
   onProgress?: ProgressCb;
 }): Promise<{ productId: number; slug: string; imageUrl: string | null; narrative: string }> {
   const { identifier, type, lookupId, onProgress } = opts;
+  // Shared page cache — eliminates redundant re-fetches across agents in the
+  // same pipeline run (e.g. bootstrap and pricing both hit the same retailer page).
+  const pageCache = new Map<string, FetchedPage | null>();
 
   // 1. Bootstrap: identity + INCI + image.
   onProgress?.({ step: "agent-start", round: 0, log: "start: bootstrap" });
-  const b = await bootstrapProduct({ identifier, type, onProgress });
+  const b = await bootstrapProduct({ identifier, type, onProgress, pageCache });
   onProgress?.({ step: "agent-end", round: 0, log: "end: bootstrap" });
   onProgress?.({ step: "bootstrap", round: 0, log: `Resolved: ${b.brand} ${b.name} (${b.inciList.length} INCI)` });
 
@@ -522,18 +597,26 @@ export async function runV8Pipeline(opts: {
   const [rawIngredients, rawPricing] = await Promise.all([
     (async () => {
       onProgress?.({ step: "agent-start", round: 1, log: "start: ingredients" });
-      try { return await runIngredientsAgent(b, onProgress); }
+      try { return await runIngredientsAgent(b, onProgress, pageCache); }
       finally { onProgress?.({ step: "agent-end", round: 1, log: "end: ingredients" }); }
     })(),
     (async () => {
       onProgress?.({ step: "agent-start", round: 1, log: "start: pricing" });
-      try { return await runPricingAgent(b, onProgress); }
+      try { return await runPricingAgent(b, onProgress, pageCache); }
       finally { onProgress?.({ step: "agent-end", round: 1, log: "end: pricing" }); }
     })(),
   ]);
   // Coerce — an LLM slice can return null for a field the assemble/narrative
   // reads with .length / .map; normalise so a malformed response can't crash.
-  const ingredients = coerceIngredients(rawIngredients);
+  let ingredients = coerceIngredients(rawIngredients);
+  // Enrich with deterministic glossary lookups (category, commonName,
+  // glossaryUrl). Pure TS, no LLM — runs before social so the social agent
+  // can use glossary-normalised inciNames as search seeds.
+  try {
+    ingredients = enrichWithGlossary(ingredients);
+  } catch (e) {
+    onProgress?.({ step: "enrich-error", round: 1, log: `glossary: ${e instanceof Error ? e.message : String(e)}` });
+  }
   const pricing = coercePricing(rawPricing, b);
 
   // 3. Social ‖ Benefit (both need ingredients). Same IIFE-wrap pattern;
@@ -541,17 +624,25 @@ export async function runV8Pipeline(opts: {
   const [rawSocial, rawBenefit] = await Promise.all([
     (async () => {
       onProgress?.({ step: "agent-start", round: 2, log: "start: social" });
-      try { return await runSocialAgent(b, ingredients, onProgress).catch(() => emptySocial()); }
+      try { return await runSocialAgent(b, ingredients, onProgress, pageCache).catch(() => emptySocial()); }
       finally { onProgress?.({ step: "agent-end", round: 2, log: "end: social" }); }
     })(),
     (async () => {
       onProgress?.({ step: "agent-start", round: 2, log: "start: benefit" });
-      try { return await runBenefitAgent(b, ingredients, onProgress).catch(() => emptyBenefit()); }
+      try { return await runBenefitAgent(b, ingredients, onProgress, pageCache).catch(() => emptyBenefit()); }
       finally { onProgress?.({ step: "agent-end", round: 2, log: "end: benefit" }); }
     })(),
   ]);
   const socialIntelligence = coerceSocial(rawSocial);
   const benefitProfile = coerceBenefit(rawBenefit);
+  // Derive chatter (status + label) from social themes mapped onto ingredients
+  // by name/category overlap. Pure TS, no LLM — runs after social coerce so it
+  // can read the final social themes + sentiment.
+  try {
+    ingredients = deriveChatter(ingredients, socialIntelligence);
+  } catch (e) {
+    onProgress?.({ step: "enrich-error", round: 2, log: `chatter: ${e instanceof Error ? e.message : String(e)}` });
+  }
 
   // 4. Personas (pure TS) ‖ Recommendations (LLM, neutral profile).
   const attributes = buildAttributes(b, ingredients);
@@ -575,7 +666,7 @@ export async function runV8Pipeline(opts: {
     })(),
     (async () => {
       onProgress?.({ step: "agent-start", round: 3, log: "start: recommendations" });
-      try { return await runRecommendationsAgent(b, ingredients, pricing, NEUTRAL_PROFILE, onProgress).catch(() => [] as Recommendation[]); }
+      try { return await runRecommendationsAgent(b, ingredients, pricing, NEUTRAL_PROFILE, onProgress, pageCache).catch(() => [] as Recommendation[]); }
       finally { onProgress?.({ step: "agent-end", round: 3, log: "end: recommendations" }); }
     })(),
   ]);
@@ -758,6 +849,35 @@ function coerceIngredients(list: Ingredient[] | null | undefined): Ingredient[] 
       confidence: 0.3,
     },
   }));
+}
+
+/**
+ * Enrich ingredients with deterministic glossary metadata (category, benefits,
+ * glossaryUrl, imageUrl). Pure TS — no LLM. Only fills fields the LLM left
+ * blank, so an agent-supplied value always wins. Source confidence for
+ * glossary-looked-up fields is 0.5 (curated reference) vs. the 0.3 default
+ * for agent-fabricated ingredient rows.
+ *
+ * Looks up by inciName first, then commonName — the glossary is keyed by
+ * consumer-facing names ("Vitamin E", "Hyaluronic Acid") that often differ
+ * from the scientific INCI name ("Tocopherol", "Sodium Hyaluronate").
+ */
+function enrichWithGlossary(ingredients: Ingredient[]): Ingredient[] {
+  return ingredients.map((i) => {
+    const entry = lookupGlossary(i.inciName) ?? lookupGlossary(i.commonName ?? "");
+    if (!entry) return i;
+    return {
+      ...i,
+      category: i.category ?? entry.category,
+      benefits: Array.isArray(i.benefits) && i.benefits.length > 0 ? i.benefits : entry.benefits,
+      glossaryUrl: i.glossaryUrl ?? entry.glossaryUrl,
+      imageUrl: i.imageUrl ?? entry.imageUrl,
+      source: {
+        ...i.source,
+        confidence: Math.max(i.source.confidence ?? 0, 0.5),
+      },
+    };
+  });
 }
 
 function coerceRecommendations(

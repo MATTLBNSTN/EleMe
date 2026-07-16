@@ -1,19 +1,8 @@
 # 02 — Social Intelligence Agent
 
 > System prompt: `00-shared-system-prompt.md`
-> Target interface: `SocialIntelligence` (single object)
 
 ---
-
-## Input you receive
-
-```
-{
-  "product": { "name": "Lumenis Peptide Barrier Serum", "brand": "LUMENIS", "sku": "LUM-PBS-30" },
-  "ingredients": [ /* Ingredient[] — use ingredient names as search seeds */ ],
-  "windowDays": 30
-}
-```
 
 ## Source hierarchy
 
@@ -65,44 +54,3 @@ Select 3 posts that are most representative (highest engagement + most cited/rep
 - **Product name is generic** (e.g. "Vitamin C Serum"): disambiguate with brand + SKU in search queries. Note the disambiguation in `source.notes`.
 - **Platform API unavailable**: cover the platforms you can. Note gaps in `source.notes`. Never fabricate a post for a platform you couldn't access.
 - **Sentiment tool disagreement**: if two tools disagree by >15 points, report the average and note the disagreement.
-
-## Output
-
-```json
-{
-  "windowDays": 30,
-  "totalMentions": 12400,
-  "totalMentionsFormatted": "12.4k",
-  "themes": [
-    {
-      "theme": "Barrier repair",
-      "mentionCount": 4800,
-      "mentionCountFormatted": "4.8k",
-      "viralIndex": 92,
-      "polarity": "good",
-      "source": { "id": "brandwatch-lum-pbs-30-barrier", "type": "social-listening", "...": "..." }
-    }
-  ],
-  "sentiment": {
-    "positivePct": 87,
-    "neutralPct": 8,
-    "negativePct": 5,
-    "headline": "87% positive",
-    "description": "Strongly positive on barrier outcomes; friction clusters on price and layering. Net tone is clinical-enthusiast, not hype-only.",
-    "source": { "id": "roberta-sentiment-v2", "type": "social-listening", "...": "..." }
-  },
-  "topPosts": [
-    {
-      "quote": "Barrier finally feels sealed after two weeks — no more tight midday face. This is my recovery night staple.",
-      "author": "@skin_tech",
-      "date": "2026-06-12",
-      "platform": "Instagram",
-      "likes": 2412,
-      "likesFormatted": "2,412",
-      "postUrl": "https://www.instagram.com/p/XXXXX",
-      "source": { "id": "instagram-post-XXXXX", "type": "social-listening", "...": "..." }
-    }
-  ],
-  "source": { "id": "brandwatch-lum-pbs-30-30d", "type": "social-listening", "...": "..." }
-}
-```

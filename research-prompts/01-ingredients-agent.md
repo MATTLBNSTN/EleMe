@@ -1,21 +1,8 @@
 # 01 — Ingredients Agent
 
 > System prompt: `00-shared-system-prompt.md`
-> Target interface: `Ingredient[]` (array)
 
 ---
-
-## Input you receive
-
-```
-{
-  "product": { "name": "Lumenis Peptide Barrier Serum", "brand": "LUMENIS", "sku": "LUM-PBS-30" },
-  "ingredients": [
-    { "inciName": "Niacinamide", "concentration": { "value": 5.0, "unit": "%" } }
-    // ... the full INCI list with declared concentrations
-  ]
-}
-```
 
 ## Source hierarchy (consult in order)
 
@@ -66,23 +53,3 @@ The single most authoritative source for this ingredient's efficacy claims. Pref
 - **Concentration unknown**: set `concentration.value: null`, explain in notes. Still populate `positives`/`negatives` from the ingredient's general efficacy literature.
 - **Retinol/retinal/retinoid**: always flag pregnancy contraindication and photosensitivity in `negatives` regardless of dose.
 - **Known allergens** (fragrance, essential oils): always set `evidenceLevel: "verified"` with an allergy-registry source.
-
-## Output
-
-```json
-[
-  {
-    "id": "niacinamide",
-    "inciName": "Niacinamide",
-    "commonName": "Vitamin B3",
-    "level": "L3",
-    "levelType": "ACTIVE",
-    "concentration": { "value": 5.0, "unit": "%" },
-    "positives": "Barrier ceramide synthesis; Sebum regulation at 4–5%",
-    "negatives": "Flush risk above 10%; May pill under silicones",
-    "evidenceLevel": "verified",
-    "source": { "id": "...", "type": "clinical-study", "...": "..." }
-  }
-  // ... one object per ingredient
-]
-```

@@ -1,18 +1,8 @@
 # 03 — Benefit Profile Agent
 
 > System prompt: `00-shared-system-prompt.md`
-> Target interface: `BenefitProfile` (single object, contains `BenefitDimension[]`)
 
 ---
-
-## Input you receive
-
-```
-{
-  "product": { "name": "Lumenis Peptide Barrier Serum", "brand": "LUMENIS", "sku": "LUM-PBS-30" },
-  "ingredients": [ /* Ingredient[] — use positives/efficacy to map to dimensions */ ]
-}
-```
 
 ## Mission
 
@@ -68,46 +58,3 @@ Two **independent** `Source` objects, of different `type`. The verified source m
 - **Brand understates** (claimed 70, verified 88): note this in `claimedSource.notes: "brand claim is conservative vs evidence"`.
 - **Multiple studies with conflicting results**: use a confidence-weighted average, set confidence 0.5–0.7, and note the conflict in `verifiedSource.notes`.
 - **Dimension not claimed by brand**: `claimedScore: null`, `gap: null`. The FE will render the dashed line as absent.
-
-## Output
-
-```json
-{
-  "dimensions": [
-    {
-      "name": "Hydration",
-      "fullName": "Hydration & Moisture Retention",
-      "verifiedScore": 88,
-      "claimedScore": 95,
-      "gap": 7,
-      "verifiedSource": {
-        "id": "pubmed-ha-tewl-2024",
-        "type": "clinical-study",
-        "title": "Multi-weight HA reduces TEWL by 22% over 4 weeks",
-        "url": "https://pubmed.ncbi.nlm.nih.gov/XXXXX",
-        "retrievedAt": "2026-07-13T14:00:00Z",
-        "confidence": 0.88,
-        "notes": "Double-blind, n=60"
-      },
-      "claimedSource": {
-        "id": "lumenis-dtc-marketing",
-        "type": "brand-marketing",
-        "title": "Lumenis product page — hydration claim",
-        "url": "https://lumenis.example/peptide-barrier-serum",
-        "retrievedAt": "2026-07-13T14:05:00Z",
-        "confidence": 1.0,
-        "notes": "Brand asserts '95% hydration improvement' on product page"
-      }
-    }
-    // ... 5 dimensions total
-  ],
-  "source": {
-    "id": "benefit-profile-aggregate-lum-pbs-30",
-    "type": "meta-analysis",
-    "title": "Aggregated verified vs claimed benefit profile",
-    "retrievedAt": "2026-07-13T14:10:00Z",
-    "confidence": 0.8,
-    "notes": "5 dimensions; 4 have clinical backing, 1 mechanistic only"
-  }
-}
-```
