@@ -263,3 +263,43 @@ export function getLlmCalls(runId: number): LlmCallRow[] {
     .prepare("SELECT * FROM llm_calls WHERE run_id = ? ORDER BY id")
     .all(runId) as LlmCallRow[];
 }
+
+// ──────────────────────── PER-AGENT TIMINGS ────────────────────────
+// Boundary events (step: "agent-start"/"agent-end", log: "start: <role>" /
+// "end: <role>") are emitted by runV8Pipeline and flow through onProgress
+// into agent_logs. This helper pairs them by role and computes wall-clock
+// duration from the timestamp column. durationMs is null if only one of
+// start/end is present (run in progress, or crashed mid-agent).
+
+export interface AgentTiming {
+  role: string;
+  startMs: number | null;
+  endMs: number | null;
+  durationMs: number | null;
+}
+
+export function getAgentTimings(runId: number): AgentTiming[] {
+  const db = getDb();
+  const rows = db
+    .prepare(
+      "SELECT message, timestamp FROM agent_logs WHERE run_id = ? AND (message LIKE 'start: %' OR message LIKE 'end: %') ORDER BY id",
+    )
+    .all(runId) as { message: string; timestamp: string }[];
+  const starts = new Map<string, number>();
+  const ends = new Map<string, number>();
+  for (const r of rows) {
+    const m = r.message.match(/^(start|end):\s*(.+)$/);
+    if (!m) continue;
+    const ms = Date.parse(r.timestamp);
+    if (Number.isNaN(ms)) continue;
+    const role = m[2].trim();
+    if (m[1] === "start") starts.set(role, ms);
+    else ends.set(role, ms);
+  }
+  const roles = new Set([...starts.keys(), ...ends.keys()]);
+  return [...roles].map((role) => {
+    const s = starts.get(role) ?? null;
+    const e = ends.get(role) ?? null;
+    return { role, startMs: s, endMs: e, durationMs: s && e ? e - s : null };
+  });
+}

@@ -464,23 +464,44 @@ export async function runV8Pipeline(opts: {
   const { identifier, type, lookupId, onProgress } = opts;
 
   // 1. Bootstrap: identity + INCI + image.
+  onProgress?.({ step: "agent-start", round: 0, log: "start: bootstrap" });
   const b = await bootstrapProduct({ identifier, type, onProgress });
+  onProgress?.({ step: "agent-end", round: 0, log: "end: bootstrap" });
   onProgress?.({ step: "bootstrap", round: 0, log: `Resolved: ${b.brand} ${b.name} (${b.inciList.length} INCI)` });
 
-  // 2. Ingredients ‖ Pricing.
+  // 2. Ingredients ‖ Pricing. Each branch is wrapped in an IIFE so its
+  // start/end boundary events interleave correctly under parallelism — the
+  // pair is matched by role name in getAgentTimings, not by ordering.
   const [rawIngredients, rawPricing] = await Promise.all([
-    runIngredientsAgent(b, onProgress),
-    runPricingAgent(b, onProgress),
+    (async () => {
+      onProgress?.({ step: "agent-start", round: 1, log: "start: ingredients" });
+      try { return await runIngredientsAgent(b, onProgress); }
+      finally { onProgress?.({ step: "agent-end", round: 1, log: "end: ingredients" }); }
+    })(),
+    (async () => {
+      onProgress?.({ step: "agent-start", round: 1, log: "start: pricing" });
+      try { return await runPricingAgent(b, onProgress); }
+      finally { onProgress?.({ step: "agent-end", round: 1, log: "end: pricing" }); }
+    })(),
   ]);
   // Coerce — an LLM slice can return null for a field the assemble/narrative
   // reads with .length / .map; normalise so a malformed response can't crash.
   const ingredients = coerceIngredients(rawIngredients);
   const pricing = coercePricing(rawPricing, b);
 
-  // 3. Social ‖ Benefit (both need ingredients).
+  // 3. Social ‖ Benefit (both need ingredients). Same IIFE-wrap pattern;
+  // the .catch() fallbacks stay inside so a failed agent still emits end.
   const [rawSocial, rawBenefit] = await Promise.all([
-    runSocialAgent(b, ingredients, onProgress).catch(() => emptySocial()),
-    runBenefitAgent(b, ingredients, onProgress).catch(() => emptyBenefit()),
+    (async () => {
+      onProgress?.({ step: "agent-start", round: 2, log: "start: social" });
+      try { return await runSocialAgent(b, ingredients, onProgress).catch(() => emptySocial()); }
+      finally { onProgress?.({ step: "agent-end", round: 2, log: "end: social" }); }
+    })(),
+    (async () => {
+      onProgress?.({ step: "agent-start", round: 2, log: "start: benefit" });
+      try { return await runBenefitAgent(b, ingredients, onProgress).catch(() => emptyBenefit()); }
+      finally { onProgress?.({ step: "agent-end", round: 2, log: "end: benefit" }); }
+    })(),
   ]);
   const socialIntelligence = coerceSocial(rawSocial);
   const benefitProfile = coerceBenefit(rawBenefit);
@@ -500,8 +521,16 @@ export async function runV8Pipeline(opts: {
     pricing,
   };
   const [rawPersonas, rawRecs] = await Promise.all([
-    Promise.resolve(computePersonas(partialDoc as unknown as ProductDocument)),
-    runRecommendationsAgent(b, ingredients, pricing, NEUTRAL_PROFILE, onProgress).catch(() => [] as Recommendation[]),
+    (async () => {
+      onProgress?.({ step: "agent-start", round: 3, log: "start: personas" });
+      try { return await Promise.resolve(computePersonas(partialDoc as unknown as ProductDocument)); }
+      finally { onProgress?.({ step: "agent-end", round: 3, log: "end: personas" }); }
+    })(),
+    (async () => {
+      onProgress?.({ step: "agent-start", round: 3, log: "start: recommendations" });
+      try { return await runRecommendationsAgent(b, ingredients, pricing, NEUTRAL_PROFILE, onProgress).catch(() => [] as Recommendation[]); }
+      finally { onProgress?.({ step: "agent-end", round: 3, log: "end: recommendations" }); }
+    })(),
   ]);
   const personas = Array.isArray(rawPersonas) ? rawPersonas : [];
   const recommendations = coerceRecommendations(rawRecs);
