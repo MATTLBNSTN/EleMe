@@ -37,6 +37,34 @@ interface OpenRouterMessage {
 }
 
 /**
+ * Whether the configured OpenRouter model supports `response_format:
+ * json_schema` (structured outputs). Reasoning models are excluded because
+ * they route structured output to `reasoning` and either return
+ * `content: null` or — under a large schema like the ingredients agent's
+ * 32-entry output (~27KB) — stall past the per-attempt timeout. See the
+ * lookup-19 incident (2026-07-16): the ingredients agent timed out 5× on
+ * glm-5 with structured outputs on, having completed in 77s pre-structured-
+ * outputs. This is the failure mode the original chat() comment warned about
+ * ("we deliberately do NOT set response_format") before commits 4f6007d–
+ * 76999a3 overrode it without re-validating against glm-5.
+ *
+ * When structured outputs are skipped, runAgentSlice still validates the
+ * model's free-form JSON via Zod `safeParse` + the `parseLlmJson` regex
+ * fallback, so the output contract is still enforced — just by us, not by
+ * the model.
+ */
+function modelSupportsStructuredOutputs(): boolean {
+  const model = process.env.OPENROUTER_MODEL ?? "z-ai/glm-5";
+  // Known reasoning models that misbehave under json_schema. Match by
+  // substring so future reasoning variants (z-ai/glm-5.5, openai/o3-mini)
+  // are caught without an exact-name list to maintain.
+  const reasoningModelSubstrings = ["z-ai/glm", "/o1", "/o3", "/o4", "reasoning", "-r1"];
+  return !reasoningModelSubstrings.some((p) => model.includes(p));
+}
+
+let warnedStructuredOutputsOff = false;
+
+/**
  * Build the /chat/completions request body. Pure + testable — reads env vars
  * for model + key, but does not perform I/O. Throws if the API key is unset.
  */
@@ -55,7 +83,7 @@ export function buildChatBody(opts: ChatOptions): Record<string, unknown> {
     messages,
     temperature: opts.temperature ?? 0.2,
   };
-  if (opts.responseSchema) {
+  if (opts.responseSchema && modelSupportsStructuredOutputs()) {
     body.response_format = {
       type: "json_schema",
       json_schema: {
@@ -64,6 +92,16 @@ export function buildChatBody(opts: ChatOptions): Record<string, unknown> {
         schema: opts.responseSchema.schema,
       },
     };
+  } else if (opts.responseSchema) {
+    // Reasoning model: structured outputs disabled — rely on the prompt +
+    // parseLlmJson + Zod safeParse fallback in runAgentSlice. Warn once so a
+    // model switch surfaces *why* structured outputs silently turned off.
+    if (!warnedStructuredOutputsOff) {
+      warnedStructuredOutputsOff = true;
+      console.warn(
+        `[openrouter] structured outputs disabled for reasoning model "${model}" — relying on prompt + Zod safeParse fallback`,
+      );
+    }
   }
   return body;
 }
