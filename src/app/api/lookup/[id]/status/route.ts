@@ -148,14 +148,21 @@ export async function GET(
         finalizeAgentRun(runId, result.productId, result.narrative);
         return Response.json({ status: "done", productId: result.productId });
       } catch (e) {
+        // Build the full raw cause (message + stack) for durable storage in
+        // lookups.raw_error. The user-facing `error` column keeps the friendly
+        // sanitized string; raw_error preserves the real cause for diagnosis
+        // after the terminal scrollback that holds console.error is gone.
+        const rawMsg = e instanceof Error ? `${e.message}\n${e.stack ?? ""}` : String(e);
         const raw = e instanceof Error ? e.message : "Research failed.";
         console.error(`[lookup ${lookupId}] v8 analysis failed:`, raw);
         const agentRun = getAgentRunByLookupId(lookupId);
         if (agentRun) failAgentRun(agentRun.id);
         const friendly = friendlyError(raw);
         getDb()
-          .prepare("UPDATE lookups SET status = 'error', error = ?, finished_at = ? WHERE id = ?")
-          .run(friendly.slice(0, 500), new Date().toISOString(), lookupId);
+          .prepare(
+            "UPDATE lookups SET status = 'error', error = ?, raw_error = ?, finished_at = ? WHERE id = ?",
+          )
+          .run(friendly.slice(0, 500), rawMsg.slice(0, 8000), new Date().toISOString(), lookupId);
         return Response.json({ status: "error", error: friendly });
       }
     }
