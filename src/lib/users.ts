@@ -63,6 +63,9 @@ export interface ProfileInput {
   foundation: string;
   conditions: string;
   lifestyle: string;
+  skin_type: string;
+  concerns: string;
+  allergies: string;
 }
 
 export function upsertProfile(userId: number, data: ProfileInput): void {
@@ -70,9 +73,9 @@ export function upsertProfile(userId: number, data: ProfileInput): void {
   const now = new Date().toISOString();
   db.prepare(
     `INSERT INTO profiles
-       (user_id, first_name, last_name, age, region, gender, fitzpatrick, foundation, conditions, lifestyle, created_at, updated_at)
+       (user_id, first_name, last_name, age, region, gender, fitzpatrick, foundation, conditions, lifestyle, skin_type, concerns, allergies, created_at, updated_at)
      VALUES
-       (@user_id, @first_name, @last_name, @age, @region, @gender, @fitzpatrick, @foundation, @conditions, @lifestyle, @created_at, @updated_at)
+       (@user_id, @first_name, @last_name, @age, @region, @gender, @fitzpatrick, @foundation, @conditions, @lifestyle, @skin_type, @concerns, @allergies, @created_at, @updated_at)
      ON CONFLICT(user_id) DO UPDATE SET
        first_name = excluded.first_name,
        last_name = excluded.last_name,
@@ -83,6 +86,9 @@ export function upsertProfile(userId: number, data: ProfileInput): void {
        foundation = excluded.foundation,
        conditions = excluded.conditions,
        lifestyle = excluded.lifestyle,
+       skin_type = excluded.skin_type,
+       concerns = excluded.concerns,
+       allergies = excluded.allergies,
        updated_at = excluded.updated_at`,
   ).run({
     user_id: userId,
@@ -95,6 +101,9 @@ export function upsertProfile(userId: number, data: ProfileInput): void {
     foundation: data.foundation,
     conditions: data.conditions,
     lifestyle: data.lifestyle,
+    skin_type: data.skin_type,
+    concerns: data.concerns,
+    allergies: data.allergies,
     created_at: now,
     updated_at: now,
   });

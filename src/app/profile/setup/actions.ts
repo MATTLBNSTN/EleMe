@@ -44,6 +44,17 @@ export async function saveProfile(
     .map((v) => v.toString())
     .filter(Boolean)
     .join(",");
+  const skin_type = formData.get("skin_type")?.toString() ?? "";
+  const concerns = formData
+    .getAll("concerns")
+    .map((v) => v.toString())
+    .filter(Boolean)
+    .join(",");
+  const allergies = formData
+    .getAll("allergies")
+    .map((v) => v.toString())
+    .filter(Boolean)
+    .join(",");
 
   upsertProfile(userId, {
     first_name,
@@ -55,6 +66,9 @@ export async function saveProfile(
     foundation,
     conditions,
     lifestyle,
+    skin_type,
+    concerns,
+    allergies,
   });
   redirect("/scan");
 }

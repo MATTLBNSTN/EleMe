@@ -38,6 +38,9 @@ export default async function ProfileSetupPage() {
                   foundation: profile.foundation ?? "",
                   conditions: profile.conditions ?? "",
                   lifestyle: profile.lifestyle ?? "",
+                  skin_type: profile.skin_type ?? "",
+                  concerns: profile.concerns ?? "",
+                  allergies: profile.allergies ?? "",
                 }
               : undefined
           }
