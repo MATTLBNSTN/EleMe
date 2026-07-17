@@ -249,6 +249,8 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_agent_resources_run_url ON agent_resources
 -- request_excerpt/response_excerpt are truncated to ~2KB (see logLlmCall).
 -- Pre-run coercion (e.g. null inciList -> []) happens AFTER this is written,
 -- so the excerpt reflects the model's true raw output.
+-- model/structured_outputs are set at call time; parse_method/schema_valid/
+-- schema_errors are filled in after parsing (updateLlmCallParse).
 CREATE TABLE IF NOT EXISTS llm_calls (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   run_id INTEGER REFERENCES agent_runs(id) ON DELETE CASCADE,
@@ -259,7 +261,12 @@ CREATE TABLE IF NOT EXISTS llm_calls (
   request_excerpt TEXT,
   response_excerpt TEXT,
   latency_ms INTEGER,
-  created_at TEXT NOT NULL
+  created_at TEXT NOT NULL,
+  model TEXT,
+  structured_outputs INTEGER,
+  parse_method TEXT,
+  schema_valid INTEGER,
+  schema_errors TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_llm_calls_run ON llm_calls(run_id);

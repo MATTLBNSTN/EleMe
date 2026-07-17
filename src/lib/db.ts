@@ -31,6 +31,7 @@ export function migrate(db: Database.Database): void {
   migrateMatchScoresTable(db);
   migrateUserRecsTable(db);
   migrateLookupsColumns(db);
+  migrateLlmCallsColumns(db);
 }
 
 /**
@@ -119,5 +120,31 @@ function migrateLookupsColumns(db: Database.Database): void {
   );
   if (!cols.has("raw_error")) {
     db.exec("ALTER TABLE lookups ADD COLUMN raw_error TEXT");
+  }
+}
+
+/**
+ * Add observability columns to a pre-existing `llm_calls` table (fresh
+ * databases already get them from schema.sql). These columns are filled in
+ * two stages: model/structured_outputs at call time (logLlmCall), then
+ * parse_method/schema_valid/schema_errors after parsing (updateLlmCallParse).
+ */
+function migrateLlmCallsColumns(db: Database.Database): void {
+  const cols = new Set(
+    (
+      db.prepare("PRAGMA table_info(llm_calls)").all() as { name: string }[]
+    ).map((c) => c.name),
+  );
+  const additions: [string, string][] = [
+    ["model", "TEXT"],
+    ["structured_outputs", "INTEGER"],
+    ["parse_method", "TEXT"],
+    ["schema_valid", "INTEGER"],
+    ["schema_errors", "TEXT"],
+  ];
+  for (const [col, type] of additions) {
+    if (!cols.has(col)) {
+      db.exec(`ALTER TABLE llm_calls ADD COLUMN ${col} ${type}`);
+    }
   }
 }

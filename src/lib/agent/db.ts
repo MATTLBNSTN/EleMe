@@ -213,6 +213,11 @@ export interface LlmCallRow {
   response_excerpt: string | null;
   latency_ms: number | null;
   created_at: string;
+  model: string | null;
+  structured_outputs: number | null;
+  parse_method: string | null;
+  schema_valid: number | null;
+  schema_errors: string | null;
 }
 
 /**
@@ -222,6 +227,9 @@ export interface LlmCallRow {
  * failure (DB locked, etc.) can never crash a research run; a failed log
  * write is preferable to a failed scan. The dev route's llmCalls count
  * is the canary that logging silently stopped.
+ *
+ * Returns the inserted row ID (for updateLlmCallParse to fill in the
+ * parse/validation half) or undefined if logging was skipped/failed.
  */
 export function logLlmCall(args: {
   runId: number | undefined;
@@ -232,14 +240,17 @@ export function logLlmCall(args: {
   requestExcerpt: string;
   responseExcerpt: string;
   latencyMs: number;
-}): void {
-  if (args.runId === undefined) return; // no active run — skip silently
+  model: string;
+  structuredOutputs: boolean;
+}): number | undefined {
+  if (args.runId === undefined) return undefined; // no active run — skip silently
   try {
-    getDb()
+    const info = getDb()
       .prepare(
         `INSERT INTO llm_calls
-           (run_id, lookup_id, role, attempt, status, request_excerpt, response_excerpt, latency_ms, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           (run_id, lookup_id, role, attempt, status, request_excerpt, response_excerpt, latency_ms, created_at,
+            model, structured_outputs)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         args.runId,
@@ -251,10 +262,45 @@ export function logLlmCall(args: {
         args.responseExcerpt.slice(0, 2000),
         args.latencyMs,
         now(),
+        args.model,
+        args.structuredOutputs ? 1 : 0,
       );
+    return Number(info.lastInsertRowid);
   } catch {
     // Swallow: logging must never break a research run.
     // A missing row in the dev route's llmCalls list is the signal.
+    return undefined;
+  }
+}
+
+/**
+ * Fill in the parse/validation half of an llm_calls row after the caller has
+ * attempted JSON.parse + Zod safeParse. Same try/catch swallow pattern as
+ * logLlmCall — never crashes a run. No-op when llmCallId is undefined
+ * (logging was skipped or failed).
+ */
+export function updateLlmCallParse(
+  llmCallId: number | undefined,
+  args: {
+    parseMethod: "direct" | "regex-fallback";
+    schemaValid: boolean;
+    schemaErrors: string | null;
+  },
+): void {
+  if (llmCallId === undefined) return;
+  try {
+    getDb()
+      .prepare(
+        `UPDATE llm_calls SET parse_method = ?, schema_valid = ?, schema_errors = ? WHERE id = ?`,
+      )
+      .run(
+        args.parseMethod,
+        args.schemaValid ? 1 : 0,
+        args.schemaErrors?.slice(0, 2000) ?? null,
+        llmCallId,
+      );
+  } catch {
+    // Swallow: observability must never break a research run.
   }
 }
 

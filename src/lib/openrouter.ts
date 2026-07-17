@@ -81,7 +81,7 @@ interface OpenRouterMessage {
  * fallback, so the output contract is still enforced — just by us, not by
  * the model.
  */
-function modelSupportsStructuredOutputs(): boolean {
+export function modelSupportsStructuredOutputs(): boolean {
   const model = process.env.OPENROUTER_MODEL ?? "z-ai/glm-5";
   // Known reasoning models that misbehave under json_schema. Match by
   // substring so future reasoning variants (z-ai/glm-5.5, openai/o3-mini)

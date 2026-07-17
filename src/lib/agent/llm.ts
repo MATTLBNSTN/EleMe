@@ -2,7 +2,7 @@
 // Ports blockagi/chains/base.py retry_llm(). Retries on any exception with
 // delays of 500ms, 1s, 2s, 4s (4 retries = 5 total attempts).
 
-import { chat, type ResponseSchemaSpec, type ReasoningConfig } from "@/lib/openrouter";
+import { chat, modelSupportsStructuredOutputs, type ResponseSchemaSpec, type ReasoningConfig } from "@/lib/openrouter";
 import { getRunContext } from "@/lib/agent/runContext";
 import { logLlmCall } from "@/lib/agent/db";
 
@@ -22,9 +22,16 @@ interface ChatOpts {
   reasoning?: ReasoningConfig;
 }
 
-export async function chatWithRetry(opts: ChatOpts, retries = 4): Promise<string> {
+export interface ChatWithRetryResult {
+  content: string;
+  llmCallId: number | undefined;
+}
+
+export async function chatWithRetry(opts: ChatOpts, retries = 4): Promise<ChatWithRetryResult> {
   let delay = 500;
   const t0 = Date.now();
+  const model = process.env.OPENROUTER_MODEL ?? "z-ai/glm-5";
+  const structuredOutputs = !!opts.responseSchema && modelSupportsStructuredOutputs();
   for (let attempt = 0; attempt <= retries; attempt++) {
     const ctx = getRunContext();
     const requestExcerpt = `${opts.system}\n---\n${opts.user}`;
@@ -33,7 +40,7 @@ export async function chatWithRetry(opts: ChatOpts, retries = 4): Promise<string
       // Log the model's RAW output (before any downstream coercion such as
       // null inciList -> []). This is the whole point of llm_calls: seeing
       // exactly what the model returned when something later misbehaves.
-      logLlmCall({
+      const llmCallId = logLlmCall({
         runId: ctx?.runId,
         lookupId: ctx?.lookupId,
         role: ctx?.role,
@@ -42,8 +49,15 @@ export async function chatWithRetry(opts: ChatOpts, retries = 4): Promise<string
         requestExcerpt,
         responseExcerpt: content,
         latencyMs: Date.now() - t0,
+        model,
+        structuredOutputs,
       });
-      return content;
+      if (attempt > 0) {
+        console.warn(
+          `[agent:${ctx?.role ?? "?"}] succeeded after ${attempt + 1} attempts (retried ${attempt}×)`,
+        );
+      }
+      return { content, llmCallId };
     } catch (e) {
       const errMsg = e instanceof Error ? e.message : String(e);
       if (attempt === retries) {
@@ -58,6 +72,8 @@ export async function chatWithRetry(opts: ChatOpts, retries = 4): Promise<string
           requestExcerpt,
           responseExcerpt: errMsg,
           latencyMs: Date.now() - t0,
+          model,
+          structuredOutputs,
         });
         throw e;
       }

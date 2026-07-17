@@ -16,6 +16,7 @@ import { braveSearch, fetchPageText, type BraveResult, type FetchedPage } from "
 import { chatWithRetry, parseLlmJson } from "@/lib/agent/llm";
 import type { ReasoningConfig } from "@/lib/openrouter";
 import { withRole } from "@/lib/agent/runContext";
+import { updateLlmCallParse } from "@/lib/agent/db";
 import { lookupGlossary } from "@/lib/agent/glossary";
 import { deriveChatter } from "@/lib/agent/ingredientChatter";
 import { SHARED_SYSTEM_PROMPT, BRIEF_INGREDIENTS, BRIEF_SOCIAL, BRIEF_BENEFIT, BRIEF_PRICING, BRIEF_RECOMMENDATIONS } from "@/lib/agent/v8-prompts";
@@ -227,7 +228,7 @@ export async function runAgentSlice<T>(opts: AgentSliceOpts): Promise<T> {
     `Today: ${today()}\n\n## RESEARCH CONTEXT\n${contextBlock}\n\n` +
     `Return ONLY the JSON object/array matching your target interface. No prose, no markdown fences.`;
 
-  const content = await withRole(role, () =>
+  const { content, llmCallId } = await withRole(role, () =>
     chatWithRetry({
       system: SHARED_SYSTEM_PROMPT,
       user: userMessage,
@@ -242,13 +243,27 @@ export async function runAgentSlice<T>(opts: AgentSliceOpts): Promise<T> {
 
   // Structured parse with regex fallback. safeParse failure falls through to
   // the raw parsed value so the coerce* safety nets can normalise it.
+  let parseMethod: "direct" | "regex-fallback";
   let parsed: unknown;
   try {
     parsed = JSON.parse(content);
+    parseMethod = "direct";
   } catch {
     parsed = parseLlmJson(content); // throws if no JSON at all → propagates
+    parseMethod = "regex-fallback";
+    console.warn(`[agent:${role}] parse fallback to regex — model did not return clean JSON`);
   }
   const result = schema.safeParse(parsed);
+  if (!result.success) {
+    console.warn(
+      `[agent:${role}] schema validation failed — ${JSON.stringify(result.error.issues.slice(0, 3))}`,
+    );
+  }
+  updateLlmCallParse(llmCallId, {
+    parseMethod,
+    schemaValid: result.success,
+    schemaErrors: result.success ? null : JSON.stringify(result.error.issues.slice(0, 5)),
+  });
   return (result.success ? result.data : parsed) as T;
 }
 
@@ -307,7 +322,7 @@ export async function bootstrapProduct(opts: {
     `If a field is unknown, use null (inciList concentration null when not disclosed). Copy ingredient names verbatim.\n` +
     `Return ONLY the JSON object.`;
 
-  const content = await withRole("bootstrap", () =>
+  const { content, llmCallId } = await withRole("bootstrap", () =>
     chatWithRetry({
       system: SHARED_SYSTEM_PROMPT,
       user: userMessage,
@@ -325,13 +340,27 @@ export async function bootstrapProduct(opts: {
   );
 
   // Structured parse with regex fallback (same pattern as runAgentSlice).
+  let parseMethod: "direct" | "regex-fallback";
   let parsedRaw: unknown;
   try {
     parsedRaw = JSON.parse(content);
+    parseMethod = "direct";
   } catch {
     parsedRaw = parseLlmJson(content);
+    parseMethod = "regex-fallback";
+    console.warn("[agent:bootstrap] parse fallback to regex — model did not return clean JSON");
   }
   const validated = BootstrapResultSchema.safeParse(parsedRaw);
+  if (!validated.success) {
+    console.warn(
+      `[agent:bootstrap] schema validation failed — ${JSON.stringify(validated.error.issues.slice(0, 3))}`,
+    );
+  }
+  updateLlmCallParse(llmCallId, {
+    parseMethod,
+    schemaValid: validated.success,
+    schemaErrors: validated.success ? null : JSON.stringify(validated.error.issues.slice(0, 5)),
+  });
   const parsed: BootstrapResult = (validated.success ? validated.data : parsedRaw) as BootstrapResult;
   // Defensive coercion — the bootstrap LLM can return null/missing for any
   // field, and the pipeline reads .length on several of them. Normalise to
@@ -350,22 +379,64 @@ export async function bootstrapProduct(opts: {
 
 // ──────────────────────── the 5 LLM agents ────────────────────────
 
-/** Agent 01 — Ingredients → Ingredient[]. */
+/** Agent 01 — Ingredients → Ingredient[].
+ *
+ * Chunks the INCI list into batches of CHUNK_SIZE ingredients and runs
+ * multiple LLM calls in parallel. The brief is per-ingredient (no
+ * cross-ingredient dependencies), so each batch is independent. The
+ * shared pageCache deduplicates page fetches across batches.
+ *
+ * For 25 INCI → 3 batches (~23s each, parallel) vs one 68s call.
+ * Falls back to a single call when INCI ≤ CHUNK_SIZE. */
+const INGREDIENTS_CHUNK_SIZE = 8;
+
 export async function runIngredientsAgent(
   b: BootstrapResult,
   onProgress?: ProgressCb,
   pageCache?: Map<string, FetchedPage | null>,
 ): Promise<Ingredient[]> {
+  const chunks: BootstrapResult["inciList"][] = [];
+  for (let i = 0; i < b.inciList.length; i += INGREDIENTS_CHUNK_SIZE) {
+    chunks.push(b.inciList.slice(i, i + INGREDIENTS_CHUNK_SIZE));
+  }
+
+  // Single chunk → no parallelism overhead.
+  if (chunks.length <= 1) {
+    return runIngredientsChunk(b, b.inciList, onProgress, pageCache);
+  }
+
+  onProgress?.({
+    step: "ingredients",
+    round: 1,
+    log: `Splitting ${b.inciList.length} ingredients into ${chunks.length} parallel batches (${chunks.map(c => c.length).join("+")})`,
+  });
+
+  const results = await Promise.all(
+    chunks.map((chunk) => runIngredientsChunk(b, chunk, onProgress, pageCache)),
+  );
+  return results.flat();
+}
+
+/** Per-batch LLM call for a subset of the INCI list. */
+async function runIngredientsChunk(
+  b: BootstrapResult,
+  chunk: BootstrapResult["inciList"],
+  onProgress?: ProgressCb,
+  pageCache?: Map<string, FetchedPage | null>,
+): Promise<Ingredient[]> {
   const input = {
     product: { name: b.name, brand: b.brand, sku: b.sku },
-    ingredients: b.inciList.map((i) => ({
+    ingredients: chunk.map((i) => ({
       inciName: i.inciName,
       concentration: { value: i.concentration, unit: "%" },
     })),
   };
+  // Product-level query is redundant across batches but pageCache
+  // deduplicates the page fetches; ingredient-specific queries target
+  // clinical studies for the ingredients in this batch.
   const queries = [
     `${b.brand} ${b.name} ingredients INCI`,
-    ...b.inciList.slice(0, 3).map((i) => `${i.inciName} clinical study skin`),
+    ...chunk.slice(0, 2).map((i) => `${i.inciName} clinical study skin`),
   ];
   const res = await runAgentSlice<{ items: unknown[] }>({
     role: "ingredients",
@@ -377,13 +448,13 @@ export async function runIngredientsAgent(
     schema: IngredientsResponseSchema,
     schemaName: "ingredients",
     pageCache,
-    maxTokens: 8000,
+    maxTokens: 3000,
     // reasoning: omitted — deepseek/deepseek-v4-flash natively produces
     // reasoning tokens without the explicit parameter. Setting effort:"low"
     // causes stalls on large schemas (32-ingredient ingredients agent:
     // 4×120s timeouts). The parameter is retained on AgentSliceOpts for
     // future models where explicit reasoning control is needed.
-    timeoutMs: 120_000,
+    timeoutMs: 90_000,
   });
   return res.items as Ingredient[];
 }
