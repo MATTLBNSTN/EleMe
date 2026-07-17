@@ -36,8 +36,20 @@ export default function LoadingAnimation({ lookupId, identifier }: Props) {
   useEffect(() => {
     let stopped = false;
     const poll = async () => {
+      // 5s client-side timeout: the first poll for a pending lookup triggers
+      // the full pipeline (~5 min) in the GET handler, which blocks until done.
+      // Without a timeout, the fetch hangs for the entire run — no subsequent
+      // polls fire, so the loading screen never receives live agent progress
+      // (round/step/logs) from the agent_runs tables. The timeout lets this
+      // request abort after 5s; the server-side pipeline keeps running, and the
+      // next poll sees status='running' and returns progress immediately.
+      const controller = new AbortController();
+      const timeout = setTimeout(() => controller.abort(), 5000);
       try {
-        const res = await fetch(`/api/lookup/${lookupId}/status`);
+        const res = await fetch(`/api/lookup/${lookupId}/status`, {
+          signal: controller.signal,
+          cache: "no-store",
+        });
         const data = (await res.json()) as {
           status: string;
           productId?: number | null;
@@ -58,7 +70,10 @@ export default function LoadingAnimation({ lookupId, identifier }: Props) {
         // pending | running → keep polling.
         setTimeout(poll, 2000);
       } catch {
+        // AbortError (timeout) or network error → retry after 2s.
         if (!stopped) setTimeout(poll, 2000);
+      } finally {
+        clearTimeout(timeout);
       }
     };
     poll();
@@ -86,7 +101,7 @@ export default function LoadingAnimation({ lookupId, identifier }: Props) {
   }, [status, agent]);
 
   return (
-    <div className="flex-1 flex flex-col bg-surface text-on-surface">
+    <div className="flex-1 flex flex-col bg-surface text-on-surface h-dvh overflow-hidden">
       {/* TopAppBar */}
       <header className="w-full top-0 sticky z-40 bg-surface pt-[env(safe-area-inset-top)]">
         <div className="flex items-center justify-between px-gutter py-md w-full max-w-container-max mx-auto">
@@ -97,7 +112,7 @@ export default function LoadingAnimation({ lookupId, identifier }: Props) {
         </div>
       </header>
 
-      <main id="main" className="flex-1 flex flex-col items-center justify-center p-gutter w-full max-w-container-max mx-auto pb-24 md:pb-gutter relative">
+      <main id="main" className="flex-1 flex flex-col items-center justify-center p-gutter w-full max-w-container-max mx-auto pb-gutter relative overflow-hidden">
         {/* Ambient blur */}
         <div className="absolute inset-0 flex items-center justify-center pointer-events-none opacity-20">
           <div className="w-[500px] h-[500px] bg-primary-container rounded-full blur-[120px]"></div>

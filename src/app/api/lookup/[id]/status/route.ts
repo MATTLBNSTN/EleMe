@@ -171,6 +171,7 @@ export async function GET(
 
   // status === 'running' (ours or another request's)
   // If an agent run exists, include live progress for the loading screen.
+  const NO_STORE = { headers: { "Cache-Control": "no-store, max-age=0" } };
   const agentRun = getAgentRunByLookupId(lookupId);
   if (agentRun) {
     const progress = getAgentProgress(agentRun.id);
@@ -184,8 +185,8 @@ export async function GET(
           step: progress.current_step ?? "running",
           logs: progress.logs.map((l) => l.message),
         },
-      });
+      }, NO_STORE);
     }
   }
-  return Response.json({ status: "running", productId: null });
+  return Response.json({ status: "running", productId: null }, NO_STORE);
 }
