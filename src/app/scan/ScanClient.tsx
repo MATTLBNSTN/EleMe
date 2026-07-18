@@ -3,7 +3,6 @@
 import { useActionState, useRef, useState } from "react";
 import BarcodeScanner from "@/components/BarcodeScanner";
 import { resolveIdentifier } from "./actions";
-import type { ScanState } from "./actions";
 
 export default function ScanClient() {
   const [state, formAction, pending] = useActionState(resolveIdentifier, undefined);
@@ -17,21 +16,28 @@ export default function ScanClient() {
     setTimeout(() => formRef.current?.requestSubmit(), 0);
   }
 
+  /*
+    Swiss Minimalism styling (examples/design.md): hairline divider with
+    eyebrow caption, underline editorial input (same recipe as the profile
+    dossier identity fields), primary accent submit with inline stroke SVG —
+    no Material Symbols, no rounded corners.
+  */
+
   return (
-    <div className="w-full max-w-[24rem] flex flex-col items-center gap-xl">
+    <div className="flex w-full flex-col items-stretch gap-8">
       <BarcodeScanner onDetected={handleDetected} />
 
-      <div className="w-full flex items-center gap-sm" role="separator" aria-orientation="horizontal">
-        <div className="flex-1 h-px bg-outline-variant" />
-        <span className="font-label-sm text-label-sm text-on-surface-variant uppercase tracking-wider">
+      <div className="flex w-full items-center gap-3" role="separator" aria-orientation="horizontal">
+        <div className="h-px flex-1 bg-hairline-light" />
+        <span className="text-[11px] font-semibold uppercase tracking-[0.12em] text-ink-muted">
           or enter manually
         </span>
-        <div className="flex-1 h-px bg-outline-variant" />
+        <div className="h-px flex-1 bg-hairline-light" />
       </div>
 
-      <form ref={formRef} action={formAction} className="flex flex-col gap-md w-full" aria-describedby={state?.error ? errorId : undefined}>
-        <div className="flex flex-col gap-xs">
-          <label htmlFor="field-identifier" className="font-label-md text-label-md text-on-surface-variant uppercase tracking-wider">
+      <form ref={formRef} action={formAction} className="flex w-full flex-col gap-6" aria-describedby={state?.error ? errorId : undefined}>
+        <div className="flex flex-col gap-1.5">
+          <label htmlFor="field-identifier" className="text-[11px] font-semibold uppercase tracking-[0.12em] text-ink-muted">
             Barcode or product name
           </label>
           <input
@@ -41,12 +47,11 @@ export default function ScanClient() {
             value={identifier}
             onChange={(e) => setIdentifier(e.target.value)}
             placeholder="e.g. 5010970032012 or CeraVe PM"
-            aria-describedby={state?.error ? errorId : undefined}
-            className="w-full bg-surface-container-lowest border border-outline-variant rounded-lg px-md py-md text-body-md text-on-surface focus:border-primary transition-colors"
+            className="h-11 w-full border-b border-hairline-light bg-transparent px-0 py-2 text-[16px] text-ink placeholder:text-ink-faint transition-colors focus:border-b-2 focus:border-accent focus:pb-[7px]"
           />
         </div>
         {state?.error && (
-          <p id={errorId} role="alert" aria-live="assertive" className="text-error font-body-sm text-body-sm">
+          <p id={errorId} role="alert" aria-live="assertive" className="text-[14px] text-error">
             {state.error}
           </p>
         )}
@@ -54,9 +59,12 @@ export default function ScanClient() {
           type="submit"
           disabled={pending || !identifier.trim()}
           aria-busy={pending}
-          className="w-full bg-primary text-on-primary rounded-full py-md px-lg font-label-md text-label-md uppercase tracking-wider shadow-sm hover:opacity-90 transition-opacity disabled:opacity-60 flex items-center justify-center gap-sm"
+          className="inline-flex h-12 w-full items-center justify-center gap-2 bg-accent px-6 text-[12px] font-semibold uppercase tracking-[0.12em] text-on-accent transition-colors hover:bg-accent-deep disabled:opacity-60"
         >
-          <span className="material-symbols-outlined text-icon-sm" aria-hidden="true">search</span>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} aria-hidden="true">
+            <circle cx="11" cy="11" r="8" />
+            <path d="m21 21-4.3-4.3" />
+          </svg>
           {pending ? "Looking up…" : "Look up product"}
         </button>
       </form>

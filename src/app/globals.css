@@ -167,6 +167,7 @@
   --color-ink-faint: var(--swiss-ink-faint);
   --color-accent: var(--swiss-accent);
   --color-accent-deep: var(--swiss-accent-deep);
+  --color-on-accent: var(--swiss-on-accent);
   --color-surface-1: var(--swiss-surface-1);
   --color-surface-2: var(--swiss-surface-2);
   --color-hairline: var(--swiss-hairline);
@@ -268,6 +269,10 @@
   --swiss-surface-2: #E5E5E5;
   --swiss-hairline: #000000;
   --swiss-hairline-light: #E5E5E5;
+  /* Text/icons sitting on accent fills. White on #497128 passes AA; in dark
+     mode the accent lightens to #7fb58a where white would drop to ~2:1, so
+     the dark value flips to a deep green-ink (~9:1). */
+  --swiss-on-accent: #FFFFFF;
 }
 
 /*
@@ -345,6 +350,7 @@
     --swiss-surface-2: #2e312d;
     --swiss-hairline: #E3E2DC;
     --swiss-hairline-light: #424940;
+    --swiss-on-accent: #0F1A0C;
   }
 }
 

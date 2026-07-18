@@ -89,30 +89,80 @@ export async function chatWithRetry(opts: ChatOpts, retries = 4): Promise<ChatWi
 
 /**
  * Parse JSON from an LLM response. Tries a direct JSON.parse first, then falls
- * back to extracting the first {...} or [...] block via regex (reasoning models
- * sometimes wrap JSON in prose or markdown fences).
+ * back to extracting the first balanced {...} or [...] block (reasoning models
+ * sometimes wrap JSON in prose, markdown fences, or leave trailing text after
+ * the closing bracket).
  */
 export function parseLlmJson<T>(content: string): T {
+  // Direct parse — works when the model returns clean JSON.
   try {
     return JSON.parse(content) as T;
   } catch {
-    // Try to extract a JSON object or array from the content.
-    const objMatch = content.match(/\{[\s\S]*\}/);
-    if (objMatch) {
-      try {
-        return JSON.parse(objMatch[0]) as T;
-      } catch {
-        // fall through
-      }
-    }
-    const arrMatch = content.match(/\[[\s\S]*\]/);
-    if (arrMatch) {
-      try {
-        return JSON.parse(arrMatch[0]) as T;
-      } catch {
-        // fall through
-      }
-    }
-    throw new Error("LLM did not return valid JSON.");
+    // fall through to extraction
   }
+
+  // Strip markdown code fences (```json ... ```) which break JSON.parse.
+  const stripped = content
+    .replace(/^[\s\S]*?```(?:json)?\s*/i, "")
+    .replace(/\s*```[\s\S]*$/,"")
+    .trim();
+  if (stripped !== content.trim()) {
+    try {
+      return JSON.parse(stripped) as T;
+    } catch {
+      // fall through to bracket extraction
+    }
+  }
+
+  // Extract the first balanced JSON object or array. This is more reliable
+  // than greedy regex (\{[\s\S]*\}) which captures from the first bracket to
+  // the LAST bracket — including trailing prose/brackets that break JSON.parse.
+  const extracted = extractBalancedJson(content);
+  if (extracted) {
+    try {
+      return JSON.parse(extracted) as T;
+    } catch {
+      // fall through
+    }
+  }
+
+  throw new Error("LLM did not return valid JSON.");
+}
+
+/**
+ * Find the first balanced JSON value in `content`. Scans from the first `{` or
+ * `[`, tracking nesting depth and string state, and returns the substring from
+ * the opening bracket to its matching close. Returns null if no balanced
+ * JSON block is found.
+ */
+function extractBalancedJson(content: string): string | null {
+  const start = content.search(/[{\[]/);
+  if (start === -1) return null;
+  const openCh = content[start];
+  const closeCh = openCh === "{" ? "}" : "]";
+  let depth = 0;
+  let inStr = false;
+  let esc = false;
+  for (let i = start; i < content.length; i++) {
+    const c = content[i];
+    if (esc) {
+      esc = false;
+      continue;
+    }
+    if (c === "\\") {
+      esc = true;
+      continue;
+    }
+    if (c === '"') {
+      inStr = !inStr;
+      continue;
+    }
+    if (inStr) continue;
+    if (c === openCh) depth++;
+    else if (c === closeCh) {
+      depth--;
+      if (depth === 0) return content.slice(start, i + 1);
+    }
+  }
+  return null;
 }

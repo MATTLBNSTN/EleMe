@@ -253,7 +253,18 @@ export async function runAgentSlice<T>(opts: AgentSliceOpts): Promise<T> {
     parseMethod = "regex-fallback";
     console.warn(`[agent:${role}] parse fallback to regex — model did not return clean JSON`);
   }
-  const result = schema.safeParse(parsed);
+  let result = schema.safeParse(parsed);
+  // Reasoning models sometimes return a bare array [...] when the schema
+  // expects { items: [...] }. Wrap and re-validate before giving up.
+  if (!result.success && Array.isArray(parsed)) {
+    const wrapped = { items: parsed };
+    const wrappedResult = schema.safeParse(wrapped);
+    if (wrappedResult.success) {
+      console.log(`[agent:${role}] schema rescued by wrapping bare array → { items: [...] }`);
+      result = wrappedResult;
+      parsed = wrapped;
+    }
+  }
   if (!result.success) {
     console.warn(
       `[agent:${role}] schema validation failed — ${JSON.stringify(result.error.issues.slice(0, 3))}`,
@@ -335,7 +346,7 @@ export async function bootstrapProduct(opts: {
     // causes stalls on large schemas (32-ingredient ingredients agent:
     // 4×120s timeouts). The parameter is retained on AgentSliceOpts for
     // future models where explicit reasoning control is needed.
-      timeoutMs: 90_000,
+      timeoutMs: 120_000,
     }),
   );
 
@@ -448,13 +459,20 @@ async function runIngredientsChunk(
     schema: IngredientsResponseSchema,
     schemaName: "ingredients",
     pageCache,
-    maxTokens: 3000,
+    maxTokens: 6000,
     // reasoning: omitted — deepseek/deepseek-v4-flash natively produces
     // reasoning tokens without the explicit parameter. Setting effort:"low"
     // causes stalls on large schemas (32-ingredient ingredients agent:
     // 4×120s timeouts). The parameter is retained on AgentSliceOpts for
     // future models where explicit reasoning control is needed.
-    timeoutMs: 90_000,
+    // 120s timeout: deepseek-v4-flash is a reasoning model that emits
+    // thinking tokens before the JSON output. Some chunks with complex
+    // clinical-study analysis need >90s; a 90s timeout caused timeout→retry
+    // cycles that inflated a single chunk from ~30s to ~270s (run 6).
+    // 6000 maxTokens: sweet spot between 4000 (caused source truncation)
+    // and 8000 (caused 120s+ timeouts from excessive reasoning). 8 ingredients
+    // × ~300 tokens JSON + ~2000 reasoning = ~4400, so 6000 leaves headroom.
+    timeoutMs: 120_000,
   });
   return res.items as Ingredient[];
 }
@@ -486,7 +504,7 @@ export async function runPricingAgent(
     // causes stalls on large schemas (32-ingredient ingredients agent:
     // 4×120s timeouts). The parameter is retained on AgentSliceOpts for
     // future models where explicit reasoning control is needed.
-    timeoutMs: 60_000,
+    timeoutMs: 90_000,
   });
 }
 
@@ -517,13 +535,13 @@ export async function runSocialAgent(
     schema: SocialIntelligenceSchema,
     schemaName: "social",
     pageCache,
-    maxTokens: 4000,
+    maxTokens: 6000,
     // reasoning: omitted — deepseek/deepseek-v4-flash natively produces
     // reasoning tokens without the explicit parameter. Setting effort:"low"
     // causes stalls on large schemas (32-ingredient ingredients agent:
     // 4×120s timeouts). The parameter is retained on AgentSliceOpts for
     // future models where explicit reasoning control is needed.
-    timeoutMs: 90_000,
+    timeoutMs: 120_000,
   });
 }
 
@@ -557,13 +575,16 @@ export async function runBenefitAgent(
     schema: BenefitProfileSchema,
     schemaName: "benefit",
     pageCache,
-    maxTokens: 3000,
+    maxTokens: 6000,
     // reasoning: omitted — deepseek/deepseek-v4-flash natively produces
     // reasoning tokens without the explicit parameter. Setting effort:"low"
     // causes stalls on large schemas (32-ingredient ingredients agent:
     // 4×120s timeouts). The parameter is retained on AgentSliceOpts for
     // future models where explicit reasoning control is needed.
-    timeoutMs: 90_000,
+    // 120s timeout: benefit agent produces a large schema (dimensions,
+    // benefits, evidence). With reasoning tokens, it can exceed 90s.
+    // Run 7: timed out at 90s on attempt 0, succeeded at 121s on attempt 1.
+    timeoutMs: 120_000,
   });
 }
 
@@ -603,13 +624,13 @@ export async function runRecommendationsAgent(
     schema: RecommendationsResponseSchema,
     schemaName: "recommendations",
     pageCache,
-    maxTokens: 5000,
+    maxTokens: 8000,
     // reasoning: omitted — deepseek/deepseek-v4-flash natively produces
     // reasoning tokens without the explicit parameter. Setting effort:"low"
     // causes stalls on large schemas (32-ingredient ingredients agent:
     // 4×120s timeouts). The parameter is retained on AgentSliceOpts for
     // future models where explicit reasoning control is needed.
-    timeoutMs: 90_000,
+    timeoutMs: 120_000,
   });
   return res.items as Recommendation[];
 }
@@ -887,6 +908,12 @@ function coerceSocial(s: SocialIntelligence | null | undefined): SocialIntellige
 function coerceBenefit(bp: BenefitProfile | null | undefined): BenefitProfile {
   if (!bp) return emptyBenefit();
   if (!Array.isArray(bp.dimensions)) bp.dimensions = [];
+  // Filter out truncated dimensions (e.g. when the model ran out of tokens
+  // mid-output, leaving dimensions[3] with only {name} but no verifiedScore).
+  // A dimension needs at least name + verifiedScore + claimedScore to be useful.
+  bp.dimensions = bp.dimensions.filter(
+    (d) => d && typeof d.name === "string" && typeof d.verifiedScore === "number" && typeof d.claimedScore === "number",
+  );
   return bp;
 }
 

@@ -1,6 +1,7 @@
 import { redirect } from "next/navigation";
 import { getSession } from "@/lib/session";
 import { getLookup } from "@/lib/products";
+import TopNav from "@/components/TopNav";
 import LoadingAnimation from "@/components/LoadingAnimation";
 
 export default async function LoadingPage({
@@ -23,5 +24,12 @@ export default async function LoadingPage({
     redirect(`/product/${lookup.product_id}`);
   }
 
-  return <LoadingAnimation lookupId={lookupId} identifier={lookup.identifier} />;
+  // TopNav replaces LoadingAnimation's old custom header (same shell as the
+  // scan page); LoadingAnimation renders the <main id="main"> below it.
+  return (
+    <>
+      <TopNav />
+      <LoadingAnimation lookupId={lookupId} identifier={lookup.identifier} />
+    </>
+  );
 }

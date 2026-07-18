@@ -100,102 +100,147 @@ export default function LoadingAnimation({ lookupId, identifier }: Props) {
     return () => clearInterval(id);
   }, [status, agent]);
 
+  /*
+    Swiss Minimalism restyle (examples/design.md). The page-level <TopNav />
+    (rendered by loading/page.tsx, same as scan/page.tsx) replaces the old
+    custom header. Below: the same editorial header grammar as the scan page
+    (eyebrow + dash rule, extrabold tight-tracking title, muted lede), then
+    the scan-ring centerpiece recolored to ink/accent with a square pulse
+    core, eyebrow-style live agent progress, hairline-divided log rows, a
+    Swiss progress bar (surface-2 track / ink fill), and a muted uppercase
+    Cancel link. All polling/rotation/redirect logic, ids, and ARIA roles
+    are unchanged.
+  */
   return (
-    <div className="flex-1 flex flex-col bg-surface text-on-surface h-dvh overflow-hidden">
-      {/* TopAppBar */}
-      <header className="w-full top-0 sticky z-40 bg-surface pt-[env(safe-area-inset-top)]">
-        <div className="flex items-center justify-between px-gutter py-md w-full max-w-container-max mx-auto">
-          <div className="flex items-center gap-sm">
-            <span className="material-symbols-outlined text-icon-lg text-primary icon-fill" aria-hidden="true">clinical_notes</span>
-            <h1 className="font-headline-md text-headline-md font-bold text-primary tracking-tight">ElementMe</h1>
+    <main id="main" className="flex w-full flex-1 flex-col bg-canvas font-swiss text-ink">
+      <div className="mx-auto flex w-full max-w-[512px] flex-1 flex-col items-center justify-center px-6 py-16 text-center">
+        {status === "error" ? (
+          <div className="flex max-w-[28rem] flex-col items-center">
+            <svg
+              className="mb-6 text-error"
+              width="24"
+              height="24"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth={2}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <circle cx="12" cy="12" r="10" />
+              <path d="M12 8v4" />
+              <path d="M12 16h.01" />
+            </svg>
+            <h1 className="text-card-title text-ink">Analysis failed</h1>
+            <p className="mt-3 text-[15px] leading-[1.6] text-error">{error}</p>
+            <div className="mt-8 flex flex-wrap items-center justify-center gap-4">
+              <button
+                onClick={() => router.push("/scan")}
+                className="inline-flex h-12 items-center justify-center bg-accent px-6 text-[12px] font-semibold uppercase tracking-[0.12em] text-on-accent transition-colors hover:bg-accent-deep active:opacity-80"
+              >
+                Try again
+              </button>
+              <Link
+                href="/profile/setup"
+                className="inline-flex h-12 items-center justify-center border border-hairline bg-canvas px-6 text-[12px] font-semibold uppercase tracking-[0.12em] text-ink transition-colors hover:bg-ink hover:text-canvas active:opacity-80"
+              >
+                Edit profile
+              </Link>
+            </div>
           </div>
-        </div>
-      </header>
-
-      <main id="main" className="flex-1 flex flex-col items-center justify-center p-gutter w-full max-w-container-max mx-auto pb-gutter relative overflow-hidden">
-        {/* Ambient blur */}
-        <div className="absolute inset-0 flex items-center justify-center pointer-events-none opacity-20">
-          <div className="w-[500px] h-[500px] bg-primary-container rounded-full blur-[120px]"></div>
-        </div>
-
-        <div className="relative z-10 flex flex-col items-center text-center">
-          {status === "error" ? (
-            <div className="flex flex-col items-center gap-md">
-              <div className="w-20 h-20 bg-error-container rounded-full flex items-center justify-center">
-                <span className="material-symbols-outlined text-error text-icon-xl icon-fill">error</span>
+        ) : (
+          <>
+            {/* Editorial header */}
+            <div className="mb-10 flex flex-col items-center">
+              <div className="mb-6 flex items-center gap-3 text-eyebrow uppercase text-ink-muted">
+                <span aria-hidden="true" className="h-px w-8 bg-hairline" />
+                ElementMe · Analysis
               </div>
-              <h2 className="font-headline-lg text-headline-lg text-on-surface">Analysis failed</h2>
-              <p className="font-body-md text-body-md text-on-surface-variant max-w-[28rem]">{error}</p>
-              <div className="flex flex-wrap items-center justify-center gap-md mt-md">
-                <button
-                  onClick={() => router.push("/scan")}
-                  className="bg-primary text-on-primary rounded-full py-md px-lg font-label-md text-label-md uppercase tracking-wider min-h-[44px] active:opacity-70 transition-opacity"
+              <h1 className="text-[40px] font-extrabold leading-[1.05] tracking-[-0.03em] text-ink">
+                Analyzing formula
+              </h1>
+              <p className="mt-4 text-[15px] leading-[1.6] text-ink-muted">
+                Researching: <span className="text-ink">{identifier}</span>
+              </p>
+            </div>
+
+            {/* Scan animation */}
+            <div className="relative mb-10 flex h-48 w-48 items-center justify-center" role="img" aria-label="Analysis in progress">
+              <svg className="scan-ring-outer absolute inset-0 h-full w-full text-ink-faint" fill="none" stroke="currentColor" strokeDasharray="8 4" strokeWidth="2" viewBox="0 0 100 100" aria-hidden="true">
+                <circle cx="50" cy="50" r="46"></circle>
+              </svg>
+              <svg className="scan-ring-inner absolute inset-4 h-40 w-40 text-accent" fill="none" stroke="currentColor" strokeDasharray="60 40" strokeLinecap="round" strokeWidth="1.5" viewBox="0 0 100 100" aria-hidden="true">
+                <circle cx="50" cy="50" r="44"></circle>
+              </svg>
+              <div className="pulse-core flex h-20 w-20 items-center justify-center border border-hairline bg-canvas text-ink">
+                <svg
+                  width="24"
+                  height="24"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth={2}
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
                 >
-                  Try again
-                </button>
-                <Link
-                  href="/profile/setup"
-                  className="border border-outline-variant text-on-surface-variant rounded-full py-md px-lg font-label-md text-label-md uppercase tracking-wider hover:bg-surface-container-low transition-colors min-h-[44px] flex items-center active:opacity-70"
-                >
-                  Edit profile
-                </Link>
+                  <path d="M10 2v6L4.5 18a2 2 0 0 0 1.8 3h11.4a2 2 0 0 0 1.8-3L14 8V2" />
+                  <path d="M8.5 2h7" />
+                  <path d="M7 15h10" />
+                </svg>
               </div>
             </div>
-          ) : (
-            <>
-              {/* Scan animation */}
-              <div className="relative w-48 h-48 mb-xl flex items-center justify-center" role="img" aria-label="Analysis in progress">
-                <svg className="absolute inset-0 w-full h-full text-primary-fixed scan-ring-outer" fill="none" stroke="currentColor" strokeDasharray="8 4" strokeWidth="2" viewBox="0 0 100 100" aria-hidden="true">
-                  <circle cx="50" cy="50" r="46"></circle>
-                </svg>
-                <svg className="absolute inset-4 w-40 h-40 scan-ring-inner text-primary" fill="none" stroke="currentColor" strokeDasharray="60 40" strokeLinecap="round" strokeWidth="1.5" viewBox="0 0 100 100" aria-hidden="true">
-                  <circle cx="50" cy="50" r="44"></circle>
-                </svg>
-                <div className="w-20 h-20 bg-primary-container rounded-full flex items-center justify-center pulse-core shadow-[0_0_24px_rgba(53,107,74,0.2)]">
-                  <span className="material-symbols-outlined text-on-primary-container text-icon-xl icon-fill" aria-hidden="true">science</span>
-                </div>
-              </div>
 
-              <h2 className="font-headline-lg text-headline-lg text-on-surface mb-sm">Analyzing Formula...</h2>
-              <p className="font-body-sm text-body-sm text-on-surface-variant mb-lg">
-                Researching: <span className="text-on-surface">{identifier}</span>
-              </p>
-              <div className="h-8 flex items-center justify-center">
-                {agent ? (
-                  <p className="font-body-lg text-body-lg fade-in flex items-center gap-2 text-on-surface-variant" role="status" aria-live="polite">
-                    <span className="material-symbols-outlined text-icon-sm animate-spin" aria-hidden="true">progress_activity</span>
-                    Round {agent.round}/{agent.totalRounds} — {agent.step}
-                  </p>
-                ) : (
-                  <p ref={textRef} className="font-body-lg text-body-lg fade-in flex items-center gap-2 text-on-surface-variant" id="status-text" role="status" aria-live="polite">
-                    <span className="material-symbols-outlined text-icon-sm animate-spin" aria-hidden="true">progress_activity</span>
-                    {STATUS_MESSAGES[msgIndex]}
-                  </p>
-                )}
-              </div>
-              {agent && agent.logs.length > 0 && (
-                <div className="mt-md w-full max-w-md max-h-32 overflow-y-auto bg-surface-container-lowest rounded-2xl p-md space-y-xs">
-                  {agent.logs.slice(-5).map((log, i) => (
-                    <p key={i} className="font-body-sm text-body-sm text-on-surface-variant text-left truncate">
-                      <span className="material-symbols-outlined text-icon-xs text-primary align-middle mr-xs">chevron_right</span>
-                      {log}
-                    </p>
-                  ))}
-                </div>
+            <div className="flex h-8 items-center justify-center">
+              {agent ? (
+                <p className="fade-in text-eyebrow uppercase text-ink-muted" role="status" aria-live="polite">
+                  Round <span className="font-bold text-accent">{agent.round}/{agent.totalRounds}</span> — {agent.step}
+                </p>
+              ) : (
+                <p ref={textRef} className="fade-in text-[15px] text-ink-muted" id="status-text" role="status" aria-live="polite">
+                  {STATUS_MESSAGES[msgIndex]}
+                </p>
               )}
-              <div className="w-64 h-1 bg-surface-container-high rounded-full mt-lg overflow-hidden" role="progressbar" aria-label="Analysis progress">
-                <div className="h-full bg-primary rounded-full w-2/3 animate-[pulse_2s_ease-in-out_infinite]"></div>
+            </div>
+            {agent && agent.logs.length > 0 && (
+              <div className="mt-6 max-h-48 w-full overflow-y-auto border border-hairline-light bg-surface-1 text-left">
+                {agent.logs.slice(-4).map((log, i) => (
+                  <p
+                    key={i}
+                    className="flex items-start gap-2 border-b border-hairline-light px-4 py-2.5 text-[13px] leading-[1.5] break-words text-ink-muted last:border-b-0"
+                  >
+                    <svg
+                      className="mt-0.5 shrink-0 text-ink-faint"
+                      width="12"
+                      height="12"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth={2}
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      aria-hidden="true"
+                    >
+                      <path d="m9 6 6 6-6 6" />
+                    </svg>
+                    {log}
+                  </p>
+                ))}
               </div>
-              <Link
-                href="/scan"
-                className="mt-lg font-label-md text-label-md text-on-surface-variant hover:text-on-surface transition-colors uppercase tracking-wider active:opacity-70"
-              >
-                Cancel
-              </Link>
-            </>
-          )}
-        </div>
-      </main>
-    </div>
+            )}
+            <div className="mt-8 h-2 w-full bg-surface-2" role="progressbar" aria-label="Analysis progress">
+              <div className="swiss-bar-fill h-full w-2/3 bg-ink"></div>
+            </div>
+            <Link
+              href="/scan"
+              className="mt-6 inline-flex min-h-[44px] items-center text-[12px] font-semibold uppercase tracking-[0.12em] text-ink-muted transition-colors hover:text-ink active:opacity-70"
+            >
+              Cancel
+            </Link>
+          </>
+        )}
+      </div>
+    </main>
   );
 }

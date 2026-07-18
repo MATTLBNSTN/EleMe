@@ -8,24 +8,24 @@ export default async function ProfileSetupPage() {
   const userId = await requireSession();
   const profile = getProfile(userId);
 
+  // Hero eyebrow ("Profile · Updated 14 Jul 2026"). Formatted on the server in
+  // UTC so the label can't drift between server render and client hydration.
+  const updatedLabel = profile
+    ? `Updated ${new Intl.DateTimeFormat("en-GB", {
+        day: "numeric",
+        month: "short",
+        year: "numeric",
+        timeZone: "UTC",
+      }).format(new Date(profile.updated_at))}`
+    : "New dossier";
+
   return (
     <>
       <TopNav />
-      <main
-        id="main"
-        className="flex-1 flex flex-col w-full max-w-container-max mx-auto px-md md:px-gutter pt-lg pb-[200px]"
-      >
-        <div className="mb-3xl text-center md:text-left">
-          <h1 className="font-display-lg text-headline-lg-mobile md:text-display-lg text-on-surface">
-            User Profile Setup
-          </h1>
-          <p className="font-body-lg text-body-lg text-on-surface-variant mt-sm max-w-[36rem] mx-auto md:mx-0">
-            Complete your clinical profile for accurate dermatological analysis.
-            Every field is optional — skip straight to scanning anytime.
-          </p>
-        </div>
+      <main id="main" className="w-full flex-1 bg-canvas font-swiss text-ink">
         <ProfileForm
           action={saveProfile}
+          updatedLabel={updatedLabel}
           defaults={
             profile
               ? {

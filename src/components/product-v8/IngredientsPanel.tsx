@@ -8,7 +8,7 @@ export default function IngredientsPanel({ ingredients }: { ingredients: Ingredi
     <Card title="INCI · Active Levels" meta={`${ingredients.length} ingredients`}>
       {ingredients.map((ing, i) => (
         <details
-          key={ing.id}
+          key={`${ing.id}-${i}`}
           open={i === 0}
           className="group border-b border-hairline-light last:border-b-0 hover:bg-surface-1 transition-colors duration-200 ease-out"
         >

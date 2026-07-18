@@ -86,6 +86,10 @@ export function modelSupportsStructuredOutputs(): boolean {
   // Known reasoning models that misbehave under json_schema. Match by
   // substring so future reasoning variants (z-ai/glm-5.5, openai/o3-mini)
   // are caught without an exact-name list to maintain.
+  // Note: deepseek/deepseek-v4-flash is a reasoning model that occasionally
+  // returns content:null under json_schema, but it NEEDS the constraint to
+  // produce JSON at all — without SO, it produces only thinking text. The
+  // null-content case is handled in chat() via the reasoning-field fallback.
   const reasoningModelSubstrings = ["z-ai/glm", "/o1", "/o3", "/o4", "reasoning", "-r1"];
   return !reasoningModelSubstrings.some((p) => model.includes(p));
 }
@@ -194,25 +198,37 @@ export async function chat(opts: ChatOptions): Promise<string> {
     };
     const msg = data.choices?.[0]?.message;
     const content = msg?.content ?? null;
-    // Content is present — return it directly.
-    if (content) return content;
-    // Content is null. When structured outputs (response_format: json_schema)
-    // were sent, a null content means the model produced reasoning but not the
-    // expected JSON — this is a failure that chatWithRetry should retry.
-    // This happens transiently with reasoning-capable models (e.g.
-    // deepseek/deepseek-v4-flash occasionally returns content:null on the
-    // first attempt but succeeds on retry).
-    if (opts.responseSchema && modelSupportsStructuredOutputs()) {
-      throw new Error(
-        "OpenRouter returned null content despite structured outputs — model produced reasoning but no JSON (retryable)",
-      );
-    }
-    // No structured outputs expected (or reasoning model with SO disabled) —
-    // fall back to the reasoning field, which is where reasoning models put
-    // their output when content is null.
     const reasoning = msg?.reasoning ?? msg?.reasoning_details?.[0]?.text ?? null;
-    if (!reasoning) throw new Error("OpenRouter returned no message content");
-    return reasoning;
+
+    // Reasoning models (e.g. deepseek/deepseek-v4-flash) sometimes put their
+    // thinking in `content` and the actual JSON in `reasoning`, or return
+    // content:null with the JSON in `reasoning`. Pick whichever field looks
+    // most like JSON. A response "looks like JSON" if it starts with { or [
+    // (after optional whitespace/prose prefix). This avoids throwing a
+    // retryable error when the model already produced a valid answer — just
+    // in the "wrong" field.
+    const looksLikeJson = (s: string | null): boolean => {
+      if (!s) return false;
+      // Direct JSON.parse success is the strongest signal.
+      try { JSON.parse(s); return true; } catch { /* not clean JSON */ }
+      // Otherwise check if the first { or [ appears early (within first 50
+      // chars) — reasoning text that starts with prose won't pass this.
+      const idx = s.search(/[{\[]/);
+      return idx >= 0 && idx <= 50;
+    };
+
+    if (content && looksLikeJson(content)) return content;
+    // Content doesn't look like JSON (or is null) — try reasoning.
+    if (reasoning && looksLikeJson(reasoning)) return reasoning;
+    // Neither looks like JSON. If content exists, return it — parseLlmJson
+    // might still extract JSON from deeper in the text. If not, throw so
+    // chatWithRetry can retry.
+    if (content) return content;
+    if (reasoning) return reasoning; // last resort — parseLlmJson will try
+
+    throw new Error(
+      "OpenRouter returned no message content — model produced no JSON in content or reasoning (retryable)",
+    );
   } catch (e) {
     // An abort (timeout) surfaces as a DOMException with name "AbortError"
     // from the fetch or the subsequent res.json(). Rewrap into a clear,

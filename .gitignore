@@ -42,6 +42,11 @@ brave.txt
 # local sqlite db
 *.db
 *.db-journal
+*.db-shm
+*.db-wal
+
+# Playwright MCP runtime artifacts (snapshots, console logs)
+.playwright-mcp/
 
 # vercel
 .vercel

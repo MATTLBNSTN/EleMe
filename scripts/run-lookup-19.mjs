@@ -27,8 +27,8 @@ const { runV8Pipeline } = await import("../src/lib/agent/v8Pipeline");
 // Force migrations
 getDb();
 
-const LOOKUP_ID = 19;
-const IDENTIFIER = "hada labo anti-aging wrinkle reducer day cream";
+const LOOKUP_ID = 6;
+const IDENTIFIER = "hada labo brightening multi-revitaliser super hydrogel day & night";
 const ROLE = "SkinAnalyst v8 (validation re-run)";
 const ROUNDS = 7;
 
